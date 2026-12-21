@@ -1,0 +1,338 @@
+/* ==========================================================================
+ * agenet.si — Warm Editorial Floating Navbar & Command Palette
+ * ========================================================================== */
+
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.app-main {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.ed-nav-wrap {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-nav);
+  background: var(--surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--hair);
+}
+
+.ed-nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  height: var(--nav-h);
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  padding: 0 var(--page-pad-x);
+}
+
+.ed-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  justify-self: start;
+  color: var(--fg);
+}
+
+.ed-brand-mark {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.ed-brand-word {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.ed-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+
+.ed-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition: all var(--dur-1) var(--ease-out);
+}
+
+.ed-link:hover {
+  color: var(--fg);
+}
+
+.ed-link.is-active {
+  background: var(--fg);
+  color: var(--fg-invert);
+  font-weight: 600;
+}
+
+.ed-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ed-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ed-spot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ed-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-pill);
+  color: var(--fg-faint);
+  font-size: 11px;
+  transition: all var(--dur-1) var(--ease-out);
+}
+
+.ed-ctrl:hover {
+  border-color: var(--hair-strong);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.ed-ctrl .is-on {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.ed-slash {
+  opacity: 0.35;
+}
+
+.ed-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-pill);
+  color: var(--fg-muted);
+  transition: all var(--dur-1) var(--ease-out);
+}
+
+.ed-icon:hover {
+  border-color: var(--hair-strong);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.ed-menu-btn {
+  display: none;
+}
+
+.ed-mobile {
+  padding: 14px var(--page-pad-x) 20px;
+  border-top: 1px solid var(--hair);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-mobile-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ed-mobile-link {
+  padding: 11px 14px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+
+.ed-mobile-link.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-tint);
+  color: var(--fg);
+}
+
+/* Command Palette */
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 110px) 16px 24px;
+  background: var(--scrim);
+  backdrop-filter: blur(8px);
+}
+
+.cmd-dialog {
+  width: min(560px, 100%);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-soft);
+}
+
+.cmd-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--fg-muted);
+}
+
+.cmd-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+  outline: none;
+}
+
+.cmd-list {
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.cmd-group + .cmd-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+
+.cmd-group-label {
+  padding: 4px 10px 6px;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: 13px;
+  text-align: left;
+}
+
+.cmd-item.is-active,
+.cmd-item:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.cmd-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-item-hint {
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.cmd-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--fg-faint);
+}
+
+.cmd-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 16px;
+  border-top: 1px solid var(--hair);
+  background: var(--bg);
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+
+.cmd-foot-hints {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+@media (max-width: 980px) {
+  .ed-spot {
+    display: none;
+  }
+}
+
+@media (max-width: 820px) {
+  .ed-nav {
+    grid-template-columns: 1fr auto;
+  }
+  .ed-links,
+  .ed-cta {
+    display: none;
+  }
+  .ed-menu-btn {
+    display: inline-flex;
+  }
+}

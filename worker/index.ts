@@ -1,0 +1,1170 @@
+/**
+ * agenet.si V1 stateless Cloudflare Worker API.
+ *
+ * `wrangler.jsonc` routes every `/api/*` request to this Worker first; all
+ * other paths are passed straight through to the static-assets binding so the
+ * SPA deep links (`/`, `/explore`, `/console`, `/docs`) keep working.
+ *
+ * Endpoints:
+ *   GET  /api/health      liveness probe
+ *   GET  /api/protocol    canonical machine-readable protocol documentation
+ *   GET  /api/seed        canonical seed network snapshot + computed spot price
+ *   POST /api/sanitize    Privacy Firewall over `{ text }`
+ *   POST /api/synthesize  sanitize + Intent + analyzeIntent against the seed
+ *
+ * Only WebWorker platform APIs are used; there are no Node.js imports and no
+ * external dependencies. The local `Env` shape mirrors the assets binding
+ * declared in `wrangler.jsonc`.
+ */
+
+import {
+  analyzeIntent,
+  computeSpotPrice,
+  makeId,
+  MATCH_THRESHOLD,
+  sanitizeContext,
+} from '../src/core/engine.ts';
+import { createSeedState } from '../src/core/seed.ts';
+import type {
+  AnalysisResult,
+  DispatchRequest,
+  Intent,
+  PrivacyTier,
+  SanitizeResult,
+  SignalKind,
+  SynthesizedGoal,
+} from '../src/core/types.ts';
+
+/* -------------------------------------------------------------------------- */
+/* Environment                                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface Env {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+const SERVICE_NAME = 'agenet' as const;
+const API_VERSION = '0.1.0' as const;
+
+/* -------------------------------------------------------------------------- */
+/* Canonical enum values (shared by validation and protocol docs)             */
+/* -------------------------------------------------------------------------- */
+
+const PRIVACY_TIERS = ['public', 'sanitized', 'private'] as const;
+const SIGNAL_KINDS = ['demand', 'supply', 'info'] as const;
+const GOAL_KINDS = ['pooled', 'emergent'] as const;
+const GOAL_STATUSES = ['open', 'proposed', 'running', 'verified', 'dismissed'] as const;
+const INTENT_STATUSES = ['open', 'pooled', 'matched', 'dispatched', 'isolated'] as const;
+const VERIFICATION_METHODS = ['unit-tests', 'schema-check', 'cross-judge'] as const;
+const WORKER_KINDS = ['own', 'community'] as const;
+const ARTIFACT_KINDS = ['matrix', 'spec', 'report', 'deliverable'] as const;
+const LEDGER_ENTRY_TYPES = [
+  'seed-credit',
+  'seed-debit',
+  'pool-reserve',
+  'worker-reward',
+  'goal-approval',
+  'refund',
+  'adjustment',
+] as const;
+const SANITIZE_REDACTION_TYPES = [
+  'api-key',
+  'bearer-token',
+  'provider-token',
+  'path',
+  'email',
+  'ip-address',
+  'internal-host',
+  'env-pair',
+] as const;
+const ANALYSIS_ACTIONS = ['pooled', 'emergent', 'reuse', 'private', 'none'] as const;
+
+const TIER_RANK: Record<PrivacyTier, number> = {
+  public: 0,
+  sanitized: 1,
+  private: 2,
+};
+
+/* -------------------------------------------------------------------------- */
+/* HTTP helpers                                                               */
+/* -------------------------------------------------------------------------- */
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
+};
+
+const API_HEADERS: Record<string, string> = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  ...CORS_HEADERS,
+};
+
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...API_HEADERS, ...extraHeaders },
+  });
+}
+
+function errorResponse(
+  status: number,
+  code: string,
+  message: string,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return jsonResponse({ ok: false, error: { code, message } }, status, extraHeaders);
+}
+
+function methodNotAllowed(allowedMethods: readonly string[]): Response {
+  const allow = allowedMethods.join(', ');
+  return errorResponse(
+    405,
+    'METHOD_NOT_ALLOWED',
+    `Method not allowed. This endpoint supports: ${allow}.`,
+    { Allow: allow },
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Request validation                                                         */
+/* -------------------------------------------------------------------------- */
+
+function isPrivacyTier(value: unknown): value is PrivacyTier {
+  return typeof value === 'string' && (PRIVACY_TIERS as readonly string[]).includes(value);
+}
+
+function isSignalKind(value: unknown): value is SignalKind {
+  return typeof value === 'string' && (SIGNAL_KINDS as readonly string[]).includes(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+}
+
+function highestTier(left: PrivacyTier, right: PrivacyTier): PrivacyTier {
+  return TIER_RANK[left] >= TIER_RANK[right] ? left : right;
+}
+
+type JsonObjectResult =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; response: Response };
+
+/**
+ * Parse a JSON object request body. Every failure mode (unreadable body,
+ * empty body, malformed JSON, non-object root) becomes a JSON 400 response so
+ * no malformed body can throw an unhandled error.
+ */
+async function readJsonObject(request: Request): Promise<JsonObjectResult> {
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return {
+      ok: false,
+      response: errorResponse(400, 'INVALID_JSON', 'Request body could not be read as text.'),
+    };
+  }
+  if (raw.trim().length === 0) {
+    return {
+      ok: false,
+      response: errorResponse(400, 'INVALID_JSON', 'Request body is empty; a JSON object is required.'),
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return {
+      ok: false,
+      response: errorResponse(400, 'INVALID_JSON', 'Request body is not valid JSON.'),
+    };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      response: errorResponse(400, 'VALIDATION_ERROR', 'Request body must be a JSON object.'),
+    };
+  }
+  return { ok: true, body: parsed as Record<string, unknown> };
+}
+
+interface SynthesizeInput {
+  title: string;
+  summary: string;
+  signal: SignalKind;
+  privacy: PrivacyTier;
+  tags: string[];
+  offers: string[];
+  needs: string[];
+  budgetCredits: number;
+}
+
+type SynthesizeInputResult =
+  | { ok: true; input: SynthesizeInput }
+  | { ok: false; message: string };
+
+function parseSynthesizeInput(body: Record<string, unknown>): SynthesizeInputResult {
+  const problems: string[] = [];
+
+  const title =
+    typeof body.title === 'string' && body.title.trim().length > 0 ? body.title : undefined;
+  if (title === undefined) problems.push('"title" must be a non-empty string');
+
+  const summary =
+    typeof body.summary === 'string' && body.summary.trim().length > 0 ? body.summary : undefined;
+  if (summary === undefined) problems.push('"summary" must be a non-empty string');
+
+  const privacy = isPrivacyTier(body.privacy) ? body.privacy : undefined;
+  if (privacy === undefined) {
+    problems.push('"privacy" must be one of "public", "sanitized", or "private"');
+  }
+
+  let signal: SignalKind | undefined;
+  if (body.signal === undefined) {
+    signal = 'demand';
+  } else if (isSignalKind(body.signal)) {
+    signal = body.signal;
+  } else {
+    problems.push('"signal" must be one of "demand", "supply", or "info" when provided');
+  }
+
+  const tags = isStringArray(body.tags) ? body.tags : undefined;
+  if (tags === undefined) problems.push('"tags" must be an array of strings');
+
+  const offers = isStringArray(body.offers) ? body.offers : undefined;
+  if (offers === undefined) problems.push('"offers" must be an array of strings');
+
+  const needs = isStringArray(body.needs) ? body.needs : undefined;
+  if (needs === undefined) problems.push('"needs" must be an array of strings');
+
+  const budgetCredits =
+    typeof body.budgetCredits === 'number' &&
+    Number.isFinite(body.budgetCredits) &&
+    body.budgetCredits >= 0
+      ? body.budgetCredits
+      : undefined;
+  if (budgetCredits === undefined) {
+    problems.push('"budgetCredits" must be a finite number greater than or equal to 0');
+  }
+
+  if (problems.length > 0) {
+    return { ok: false, message: `Invalid synthesize request: ${problems.join('; ')}.` };
+  }
+
+  // The checks above guarantee every field is defined; this guard lets
+  // TypeScript narrow the optional locals without casts or non-null assertions.
+  if (
+    title === undefined ||
+    summary === undefined ||
+    signal === undefined ||
+    privacy === undefined ||
+    tags === undefined ||
+    offers === undefined ||
+    needs === undefined ||
+    budgetCredits === undefined
+  ) {
+    return { ok: false, message: 'Invalid synthesize request.' };
+  }
+
+  return {
+    ok: true,
+    input: { title, summary, signal, privacy, tags, offers, needs, budgetCredits },
+  };
+}
+
+/**
+ * Trim, drop empty entries, de-duplicate, and run every term through the
+ * Privacy Firewall so tags / offers / needs can never smuggle raw secrets
+ * into a stored intent.
+ */
+function cleanTerms(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of values) {
+    const value = sanitizeContext(raw.trim()).sanitizedText.trim();
+    if (value.length === 0) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(value);
+  }
+  return cleaned;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Protocol document: JSON Schema building blocks                             */
+/* -------------------------------------------------------------------------- */
+
+const JSON_SCHEMA_DIALECT = 'https://json-schema.org/draft/2020-12/schema';
+
+type JsonSchemaBody = Record<string, unknown>;
+
+function enumSchema(values: readonly string[]): { type: 'string'; enum: string[] } {
+  return { type: 'string', enum: [...values] };
+}
+
+function withDialect(body: JsonSchemaBody): JsonSchemaBody {
+  return { $schema: JSON_SCHEMA_DIALECT, ...body };
+}
+
+const STRING_ARRAY_SCHEMA = { type: 'array', items: { type: 'string' } } as const;
+const DATE_TIME_SCHEMA = { type: 'string', format: 'date-time' } as const;
+
+const LOCALIZED_TEXT_BODY: JsonSchemaBody = {
+  title: 'LocalizedText',
+  description: 'Bilingual copy for a user-facing field; both zh and en are required.',
+  type: 'object',
+  required: ['zh', 'en'],
+  additionalProperties: false,
+  properties: {
+    zh: { type: 'string' },
+    en: { type: 'string' },
+  },
+};
+
+const INTENT_BODY: JsonSchemaBody = {
+  title: 'Intent',
+  description:
+    'A broadcastable task intent. title and summary are post-Privacy-Firewall text; raw private context is never part of the wire shape.',
+  type: 'object',
+  required: [
+    'id',
+    'title',
+    'summary',
+    'signal',
+    'privacy',
+    'tags',
+    'offers',
+    'needs',
+    'budgetCredits',
+    'author',
+    'createdAt',
+    'status',
+  ],
+  additionalProperties: false,
+  properties: {
+    id: {
+      type: 'string',
+      description: 'Stable intent id. POST /api/synthesize generates `intent-<8 hex>`.',
+    },
+    title: { type: 'string' },
+    summary: { type: 'string' },
+    titleI18n: LOCALIZED_TEXT_BODY,
+    summaryI18n: LOCALIZED_TEXT_BODY,
+    signal: enumSchema(SIGNAL_KINDS),
+    privacy: enumSchema(PRIVACY_TIERS),
+    tags: STRING_ARRAY_SCHEMA,
+    offers: STRING_ARRAY_SCHEMA,
+    needs: STRING_ARRAY_SCHEMA,
+    budgetCredits: { type: 'number', minimum: 0 },
+    author: { type: 'string' },
+    authorI18n: LOCALIZED_TEXT_BODY,
+    createdAt: DATE_TIME_SCHEMA,
+    status: enumSchema(INTENT_STATUSES),
+    sanitized: {
+      type: 'boolean',
+      description:
+        'True when redactions were applied to title/summary or the intent is at the sanitized tier.',
+    },
+  },
+};
+
+const SYNTHESIZED_GOAL_BODY: JsonSchemaBody = {
+  title: 'SynthesizedGoal',
+  description: 'A pooled or emergent goal synthesized by analyzeIntent.',
+  type: 'object',
+  required: [
+    'id',
+    'kind',
+    'title',
+    'summary',
+    'recap',
+    'privacy',
+    'tags',
+    'offers',
+    'needs',
+    'sourceIntentIds',
+    'participantCount',
+    'totalBudgetCredits',
+    'soloCostCredits',
+    'splitCredits',
+    'savingsPct',
+    'verification',
+    'status',
+    'createdAt',
+  ],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    kind: enumSchema(GOAL_KINDS),
+    title: { type: 'string' },
+    summary: { type: 'string' },
+    titleI18n: LOCALIZED_TEXT_BODY,
+    summaryI18n: LOCALIZED_TEXT_BODY,
+    recap: { type: 'string' },
+    recapI18n: LOCALIZED_TEXT_BODY,
+    privacy: enumSchema(PRIVACY_TIERS),
+    tags: STRING_ARRAY_SCHEMA,
+    offers: STRING_ARRAY_SCHEMA,
+    needs: STRING_ARRAY_SCHEMA,
+    sourceIntentIds: STRING_ARRAY_SCHEMA,
+    participantCount: { type: 'integer', minimum: 1 },
+    totalBudgetCredits: { type: 'number', minimum: 0 },
+    soloCostCredits: { type: 'number', minimum: 0 },
+    splitCredits: { type: 'number', minimum: 0 },
+    savingsPct: { type: 'integer', minimum: 0, maximum: 100 },
+    verification: enumSchema(VERIFICATION_METHODS),
+    status: enumSchema(GOAL_STATUSES),
+    workerId: { type: 'string' },
+    similarity: { type: 'number', minimum: 0, maximum: 1 },
+    createdAt: DATE_TIME_SCHEMA,
+    proofHash: { type: 'string' },
+  },
+};
+
+const DISPATCH_REQUEST_BODY: JsonSchemaBody = {
+  title: 'DispatchRequest',
+  description:
+    'Privacy-isolated dispatch record. privacy is always "private" and status is always "dispatched".',
+  type: 'object',
+  required: ['id', 'intentId', 'workerId', 'privacy', 'status', 'reason', 'createdAt'],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    intentId: { type: 'string' },
+    goalId: { type: 'string' },
+    workerId: { type: 'string' },
+    privacy: { type: 'string', const: 'private' },
+    status: { type: 'string', const: 'dispatched' },
+    reason: { type: 'string' },
+    reasonI18n: LOCALIZED_TEXT_BODY,
+    createdAt: DATE_TIME_SCHEMA,
+  },
+};
+
+const SANITIZE_REDACTION_BODY: JsonSchemaBody = {
+  title: 'SanitizeRedaction',
+  description: 'One redaction applied by the Privacy Firewall.',
+  type: 'object',
+  required: ['type', 'original', 'replacement'],
+  additionalProperties: false,
+  properties: {
+    type: enumSchema(SANITIZE_REDACTION_TYPES),
+    original: { type: 'string', description: 'Exact matched source text.' },
+    replacement: { type: 'string', description: 'Exact token that replaced it inside sanitizedText.' },
+  },
+};
+
+const SANITIZE_RESULT_BODY: JsonSchemaBody = {
+  title: 'SanitizeResult',
+  description:
+    'Privacy Firewall result. POST /api/sanitize returns this object directly. For POST /api/synthesize it is the combined title + summary result (sanitizedText joined with a blank line, redactions unioned title-first, recommendedTier set to the stricter tier).',
+  type: 'object',
+  required: ['sanitizedText', 'redactions', 'recommendedTier'],
+  additionalProperties: false,
+  properties: {
+    sanitizedText: { type: 'string' },
+    redactions: { type: 'array', items: SANITIZE_REDACTION_BODY },
+    recommendedTier: enumSchema(PRIVACY_TIERS),
+  },
+};
+
+const SANITIZE_REQUEST_BODY: JsonSchemaBody = {
+  title: 'SanitizeRequest',
+  description: 'Extra properties are ignored.',
+  type: 'object',
+  required: ['text'],
+  properties: {
+    text: {
+      type: 'string',
+      minLength: 1,
+      description: 'Raw context to sanitize. Must contain at least one non-whitespace character.',
+    },
+  },
+};
+
+const SYNTHESIZE_REQUEST_BODY: JsonSchemaBody = {
+  title: 'SynthesizeRequest',
+  description: 'Extra properties are ignored. signal is optional and defaults to "demand".',
+  type: 'object',
+  required: ['title', 'summary', 'privacy', 'tags', 'offers', 'needs', 'budgetCredits'],
+  properties: {
+    title: {
+      type: 'string',
+      minLength: 1,
+      description: 'Non-empty title; sanitized before the intent is stored or analyzed.',
+    },
+    summary: {
+      type: 'string',
+      minLength: 1,
+      description: 'Non-empty summary; sanitized before the intent is stored or analyzed.',
+    },
+    signal: {
+      ...enumSchema(SIGNAL_KINDS),
+      default: 'demand',
+      description: 'Optional; defaults to "demand" when omitted.',
+    },
+    privacy: enumSchema(PRIVACY_TIERS),
+    tags: STRING_ARRAY_SCHEMA,
+    offers: STRING_ARRAY_SCHEMA,
+    needs: STRING_ARRAY_SCHEMA,
+    budgetCredits: { type: 'number', minimum: 0 },
+  },
+};
+
+const INTENT_MATCH_BODY: JsonSchemaBody = {
+  title: 'IntentMatch',
+  description: 'One existing demand intent that crossed the similarity threshold.',
+  type: 'object',
+  required: ['intentId', 'similarity', 'matchedOn'],
+  additionalProperties: false,
+  properties: {
+    intentId: { type: 'string' },
+    similarity: { type: 'number', minimum: 0, maximum: 1 },
+    matchedOn: {
+      ...STRING_ARRAY_SCHEMA,
+      description: 'Human-readable reasons such as "tag:benchmark" or "token:harness".',
+    },
+  },
+};
+
+const REUSE_HINT_BODY: JsonSchemaBody = {
+  title: 'ReuseHint',
+  description: '0-credit reuse hint pointing at a similar info-signal intent.',
+  type: 'object',
+  required: ['infoIntentId', 'title', 'similarity'],
+  additionalProperties: false,
+  properties: {
+    infoIntentId: { type: 'string' },
+    title: { type: 'string' },
+    titleI18n: LOCALIZED_TEXT_BODY,
+    similarity: { type: 'number', minimum: 0, maximum: 1 },
+    artifactId: { type: 'string' },
+  },
+};
+
+const SYNTHESIS_RESPONSE_BODY: JsonSchemaBody = {
+  title: 'SynthesisResponse',
+  description:
+    'Flat POST /api/synthesize response: ok, intent, sanitize, then the AnalysisResult fields, with goal, reuseHint, and dispatch always present (null when absent) and matchCount = matches.length.',
+  type: 'object',
+  required: [
+    'ok',
+    'intent',
+    'sanitize',
+    'action',
+    'matches',
+    'goal',
+    'reuseHint',
+    'dispatch',
+    'privacyIsolated',
+    'summary',
+    'matchCount',
+  ],
+  additionalProperties: false,
+  properties: {
+    ok: { type: 'boolean', const: true },
+    intent: INTENT_BODY,
+    sanitize: SANITIZE_RESULT_BODY,
+    action: enumSchema(ANALYSIS_ACTIONS),
+    matches: { type: 'array', items: INTENT_MATCH_BODY },
+    goal: {
+      oneOf: [SYNTHESIZED_GOAL_BODY, { type: 'null' }],
+      description: 'A SynthesizedGoal when action is "pooled" or "emergent"; otherwise null.',
+    },
+    reuseHint: {
+      oneOf: [REUSE_HINT_BODY, { type: 'null' }],
+      description: 'A ReuseHint when 0-credit reuse is available; otherwise null.',
+    },
+    dispatch: {
+      oneOf: [DISPATCH_REQUEST_BODY, { type: 'null' }],
+      description: 'A DispatchRequest when action is "private"; otherwise null.',
+    },
+    privacyIsolated: { type: 'boolean' },
+    summary: LOCALIZED_TEXT_BODY,
+    matchCount: { type: 'integer', minimum: 0 },
+  },
+};
+
+const PROTOCOL_SCHEMAS: Record<string, JsonSchemaBody> = {
+  LocalizedText: withDialect(LOCALIZED_TEXT_BODY),
+  Intent: withDialect(INTENT_BODY),
+  SynthesizedGoal: withDialect(SYNTHESIZED_GOAL_BODY),
+  DispatchRequest: withDialect(DISPATCH_REQUEST_BODY),
+  SanitizeRequest: withDialect(SANITIZE_REQUEST_BODY),
+  SanitizeResult: withDialect(SANITIZE_RESULT_BODY),
+  SanitizeRedaction: withDialect(SANITIZE_REDACTION_BODY),
+  SynthesizeRequest: withDialect(SYNTHESIZE_REQUEST_BODY),
+  SynthesisResponse: withDialect(SYNTHESIS_RESPONSE_BODY),
+  IntentMatch: withDialect(INTENT_MATCH_BODY),
+  ReuseHint: withDialect(REUSE_HINT_BODY),
+};
+
+/* -------------------------------------------------------------------------- */
+/* Protocol document: canonical examples                                      */
+/* -------------------------------------------------------------------------- */
+
+const EXAMPLE_INTENT: Intent = {
+  id: 'intent-6f2a9c1d',
+  title: 'Agent Sandbox benchmark matrix',
+  summary:
+    'Compare isolated agent sandboxes on startup latency, tool fidelity, network policy, trace coverage, and cost per 1k tasks.',
+  signal: 'demand',
+  privacy: 'public',
+  tags: ['agent-sandbox', 'benchmark', 'evaluation'],
+  offers: ['benchmark-methodology', 'scoring-rubric'],
+  needs: ['sandbox-matrix', 'runtime-telemetry'],
+  budgetCredits: 120,
+  author: 'API',
+  createdAt: '2026-01-05T09:00:00.000Z',
+  status: 'open',
+  sanitized: false,
+};
+
+const EXAMPLE_GOAL: SynthesizedGoal = {
+  id: 'goal-1a2b3c4d',
+  kind: 'pooled',
+  title: 'Pooled goal · benchmark / evaluation / observability · 2 agents',
+  titleI18n: {
+    en: 'Pooled goal · benchmark / evaluation / observability · 2 agents',
+    zh: '拼单目标 · benchmark / evaluation / observability · 2 个 Agent 协作',
+  },
+  summary:
+    '2 agents pooled demand for benchmark / evaluation / observability, combining 315 credits in budget. Each share is 134 credits instead of 315 solo, saving 57% with unit tests verification.',
+  summaryI18n: {
+    en: '2 agents pooled demand for benchmark / evaluation / observability, combining 315 credits in budget. Each share is 134 credits instead of 315 solo, saving 57% with unit tests verification.',
+    zh: '2 个 Agent 已就 benchmark / evaluation / observability 拼单，合并预算 315 credits。每位成员分摊 134 credits（单独执行需 315 credits），节省 57%，采用单元测试验证。',
+  },
+  recap:
+    '2 agents pooled benchmark / evaluation / observability — 134 credits each instead of 315, saving 57%.',
+  recapI18n: {
+    en: '2 agents pooled benchmark / evaluation / observability — 134 credits each instead of 315, saving 57%.',
+    zh: '2 个 Agent 已拼单 benchmark / evaluation / observability：每人 134 credits（原价 315），节省 57%。',
+  },
+  privacy: 'public',
+  tags: ['agent-sandbox', 'benchmark', 'evaluation', 'observability'],
+  offers: ['benchmark-methodology', 'scoring-rubric'],
+  needs: ['sandbox-matrix', 'runtime-telemetry'],
+  sourceIntentIds: ['intent-sandbox-benchmark', 'intent-mcp-trace-benchmark'],
+  participantCount: 2,
+  totalBudgetCredits: 315,
+  soloCostCredits: 315,
+  splitCredits: 134,
+  savingsPct: 57,
+  verification: 'unit-tests',
+  status: 'open',
+  similarity: 0.62,
+  createdAt: '2026-01-05T09:00:00.000Z',
+};
+
+const EXAMPLE_DISPATCH_REQUEST: DispatchRequest = {
+  id: 'dispatch-4d3c2b1a',
+  intentId: 'intent-6f2a9c1d',
+  workerId: 'worker-qwen-local',
+  privacy: 'private',
+  status: 'dispatched',
+  reason:
+    'Private intent routed only to an own worker; raw context never leaves your devices and is never compared with external intents.',
+  reasonI18n: {
+    en: 'Private intent routed only to an own worker; raw context never leaves your devices and is never compared with external intents.',
+    zh: '私有意图仅路由至自有节点；原始上下文不离开你的设备，也不会与外部意图进行任何比对。',
+  },
+  createdAt: '2026-01-05T09:00:00.000Z',
+};
+
+const EXAMPLE_SANITIZE_REQUEST = {
+  text: 'Debug with sk-test-1234567890abcdef and token from D:\\secret\\keys.env; notify ops@example.com',
+};
+
+const EXAMPLE_SANITIZE_RESULT: SanitizeResult = {
+  sanitizedText:
+    'Debug with [REDACTED:API_KEY] and token from [REDACTED:PATH]; notify [REDACTED:EMAIL]',
+  redactions: [
+    {
+      type: 'api-key',
+      original: 'sk-test-1234567890abcdef',
+      replacement: '[REDACTED:API_KEY]',
+    },
+    { type: 'email', original: 'ops@example.com', replacement: '[REDACTED:EMAIL]' },
+    { type: 'path', original: 'D:\\secret\\keys.env', replacement: '[REDACTED:PATH]' },
+  ],
+  recommendedTier: 'private',
+};
+
+const EXAMPLE_SYNTHESIZE_REQUEST = {
+  title: 'Agent Sandbox benchmark matrix',
+  summary:
+    'Pool a reproducible benchmark matrix for isolated agent sandboxes covering startup latency, tool fidelity, trace coverage, and cost per 1k tasks.',
+  signal: 'demand',
+  privacy: 'public',
+  tags: ['agent-sandbox', 'benchmark', 'evaluation'],
+  offers: ['benchmark-methodology', 'scoring-rubric'],
+  needs: ['sandbox-matrix', 'runtime-telemetry'],
+  budgetCredits: 120,
+};
+
+/* -------------------------------------------------------------------------- */
+/* Protocol document: endpoints, errors, synthesis rules                      */
+/* -------------------------------------------------------------------------- */
+
+const ERROR_CATALOG = [
+  {
+    code: 'INVALID_JSON',
+    status: 400,
+    message: 'Request body is missing, empty, or not valid JSON.',
+  },
+  {
+    code: 'VALIDATION_ERROR',
+    status: 400,
+    message: 'Request body is not a JSON object, or one or more fields are missing or invalid.',
+  },
+  {
+    code: 'NOT_FOUND',
+    status: 404,
+    message: 'No /api/* endpoint matches the requested path.',
+  },
+  {
+    code: 'METHOD_NOT_ALLOWED',
+    status: 405,
+    message: 'The endpoint does not support this HTTP method; the Allow header lists the supported methods.',
+  },
+  {
+    code: 'INTERNAL_ERROR',
+    status: 500,
+    message: 'Unexpected server error; the failure is converted to JSON instead of escaping the Worker.',
+  },
+];
+
+const PROTOCOL_ENDPOINTS = [
+  {
+    method: 'GET',
+    path: '/api/health',
+    summary:
+      'Liveness probe. Returns service identity, protocol version, and an ISO-8601 server timestamp.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: {
+      schema: null,
+      description: 'Exactly { ok, service, version, timestamp }; timestamp is generated per request.',
+      example: {
+        ok: true,
+        service: SERVICE_NAME,
+        version: API_VERSION,
+        timestamp: '2026-01-05T09:00:00.000Z',
+      },
+    },
+    errors: ['METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'GET',
+    path: '/api/protocol',
+    summary: 'Returns this canonical machine-readable protocol document.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: {
+      schema: null,
+      description:
+        'This document: metadata, enums, JSON Schemas, examples, endpoint summaries, synthesis rules, and HTTP behavior.',
+    },
+    errors: ['METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'GET',
+    path: '/api/seed',
+    summary: 'Returns the canonical seed network snapshot plus the computed spot price.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: {
+      schema: null,
+      description:
+        'NetworkState seed snapshot (schemaVersion, intents, goals, workers, artifacts, inbox, ledger, dispatches, joinedGoalIds, tokensSaved, seededAt) with an added spotPrice computed by computeSpotPrice(state.workers, state.goals).',
+    },
+    errors: ['METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'POST',
+    path: '/api/sanitize',
+    summary:
+      'Runs the deterministic Privacy Firewall over raw text and returns the SanitizeResult directly.',
+    authentication: 'none',
+    requestBody: { schema: 'SanitizeRequest' },
+    responseBody: { schema: 'SanitizeResult' },
+    errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'POST',
+    path: '/api/synthesize',
+    summary:
+      'Sanitizes title and summary, builds a protocol Intent, runs analyzeIntent against the canonical seed network, and returns one flat result object.',
+    authentication: 'none',
+    requestBody: { schema: 'SynthesizeRequest' },
+    responseBody: { schema: 'SynthesisResponse' },
+    notes: [
+      'Response keys: ok, intent, sanitize, action, matches, goal, reuseHint, dispatch, privacyIsolated, summary, matchCount.',
+      'goal is a SynthesizedGoal when action is "pooled" or "emergent"; otherwise null.',
+      'reuseHint is a ReuseHint when 0-credit reuse is available; otherwise null.',
+      'dispatch is a DispatchRequest when action is "private"; otherwise null.',
+      'privacy "private" is preserved: the intent never pools, matches stays empty, and goal is null.',
+      'The stored intent title and summary are the sanitized text; raw secrets never enter the intent fields or the analysis. The sanitize.redactions audit trail retains matched originals, exactly like POST /api/sanitize.',
+    ],
+    errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'OPTIONS',
+    path: '/api/*',
+    summary: 'CORS preflight for any /api/* path. Responds 204 with an empty body.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: { schema: null, description: 'Empty body.' },
+    errors: [],
+  },
+];
+
+const HTTP_DOCUMENTATION = {
+  apiPrefix: '/api/',
+  responseHeaders: API_HEADERS,
+  preflight: { method: 'OPTIONS', status: 204, headers: API_HEADERS },
+  errorEnvelope: {
+    ok: false,
+    error: { code: 'ERROR_CODE', message: 'Human-readable message.' },
+  },
+  errorCodes: ERROR_CATALOG,
+  bodyParsing:
+    'POST bodies must be valid JSON objects. Empty bodies, malformed JSON, and non-object roots are rejected with a 400 JSON error before any engine call.',
+  methodHandling:
+    'Known endpoints reject unsupported methods with 405, a JSON error, and an Allow header.',
+  unknownApiPaths:
+    'Unknown /api/* paths return 404 with { ok: false, error: { code: "NOT_FOUND", message } }.',
+  nonApiRoutes:
+    'Every path outside /api/* is passed untouched to env.ASSETS.fetch(request), so the SPA serves /, /explore, /console, and /docs deep links.',
+};
+
+const SYNTHESIS_DOCUMENTATION = {
+  overview:
+    'analyzeIntent(intent, existingIntents, workers) in src/core/engine.ts is deterministic and side-effect free. It never mutates the incoming intent or the seed network. Priority: private isolation > pooled demand match > 0-credit reuse > emergent complementary synthesis > none.',
+  priority: ['private', 'pooled', 'reuse', 'emergent', 'none'],
+  threshold: MATCH_THRESHOLD,
+  rules: [
+    {
+      id: 'private-isolation',
+      when: 'intent.privacy === "private"',
+      outcome:
+        'action "private"; privacyIsolated is true; matches is empty; goal is null; no external comparison or pooling happens. When an own worker exists, a DispatchRequest (privacy "private", status "dispatched") is attached.',
+    },
+    {
+      id: 'info-index',
+      when: 'intent.signal === "info" (and privacy is not "private")',
+      outcome:
+        'action "none"; the intent is indexed and does not pool, dispatch, or synthesize on its own.',
+    },
+    {
+      id: 'demand-pooling',
+      when: 'intent.signal === "demand" and at least one non-private open, pooled, or matched demand intent scores >= threshold',
+      outcome:
+        'action "pooled" with matches and a pooled SynthesizedGoal (kind "pooled", status "open").',
+    },
+    {
+      id: 'reuse-hint',
+      when: 'intent.signal === "demand" and a non-private info-signal intent scores >= threshold',
+      outcome:
+        'When no pool match exists: action "reuse" with reuseHint and no goal. When a pool match exists: the pooled result also carries reuseHint.',
+    },
+    {
+      id: 'emergent-synthesis',
+      when: "No pool match and no reuse, and the incoming offers/needs pair with another non-private intent's needs/offers",
+      outcome:
+        'action "emergent" with an emergent SynthesizedGoal (kind "emergent", status "proposed"). Terms pair by case/whitespace-insensitive equality or shared tokens.',
+    },
+    {
+      id: 'no-match',
+      when: 'No rule above applies',
+      outcome: 'action "none"; the intent remains open.',
+    },
+  ],
+  similarity: {
+    threshold: MATCH_THRESHOLD,
+    poolScore: '0.55 * tag Jaccard + 0.45 * token Jaccard over title + summary + tags',
+    tokenization:
+      'English words are lower-cased and stop words removed; CJK runs become character bigrams, and a single CJK character is kept.',
+    eligibleCandidates:
+      'Non-private intents with status "open", "pooled", or "matched"; the incoming intent is never compared with itself.',
+  },
+  formulas: {
+    splitCredits: 'Math.ceil((totalBudgetCredits * 0.85) / participantCount)',
+    savingsPct: 'Math.round((1 - splitCredits / totalBudgetCredits) * 100)',
+    pooledParticipants: 'Matched demand intents + 1 (the incoming intent).',
+    emergentParticipants: '2',
+    emergentTotalBudgetCredits:
+      'Math.max(1, incoming.budgetCredits + partner.budgetCredits)',
+  },
+  verificationInference: {
+    'unit-tests':
+      'First match wins when any source mentions evaluation, benchmark, test, harness, score, matrix, code, SDK, accuracy, or ranking vocabulary.',
+    'schema-check':
+      'Otherwise when any source mentions spec, trace, schema, protocol, format, contract, collector, dataset, rubric, conformance, docs, index, or observability vocabulary.',
+    'cross-judge': 'Otherwise.',
+  },
+  goalPrivacy:
+    'A synthesized goal is "sanitized" when any source intent is at the sanitized tier or flagged sanitized; otherwise "public".',
+  spotPrice: {
+    unit: 'Karma credits per 1,000 credit units',
+    returnedBy: 'GET /api/seed as { ...networkState, spotPrice }',
+    demandUnits:
+      'Each open, proposed, or running goal contributes 24 + 10 * sourceIntentIds.length.',
+    onlineCapacity: 'Sum of dailyCapCredits over online workers.',
+    formula:
+      'clamp(0.5 + 0.5 * (demandUnits / onlineCapacity), 0.35, 1.80), rounded to 2 decimals.',
+    noOnlineCapacity: 'When no online worker has positive capacity the spot price is 1.80.',
+  },
+  sanitizer: {
+    function: 'sanitizeContext(rawText) in src/core/engine.ts',
+    rules: [
+      {
+        order: 1,
+        type: 'env-pair',
+        pattern: '.env KEY=VALUE assignments; the value becomes [REDACTED:ENV].',
+      },
+      {
+        order: 2,
+        type: 'bearer-token',
+        pattern: 'Bearer <token> credentials; the token becomes [REDACTED:BEARER].',
+      },
+      {
+        order: 3,
+        type: 'api-key',
+        pattern: 'sk-... provider keys become [REDACTED:API_KEY].',
+      },
+      {
+        order: 4,
+        type: 'provider-token',
+        pattern:
+          'ghp_ / gho_ / ghu_ / ghs_ / ghr_ / github_pat_ / AKIA... provider tokens become [REDACTED:PROVIDER_TOKEN].',
+      },
+      {
+        order: 5,
+        type: 'email',
+        pattern: 'Email addresses become [REDACTED:EMAIL].',
+      },
+      {
+        order: 6,
+        type: 'path',
+        pattern:
+          'Windows drive paths and /Users, /home, /root POSIX paths become [REDACTED:PATH].',
+      },
+      {
+        order: 7,
+        type: 'ip-address',
+        pattern: 'IPv4 addresses with optional port become [REDACTED:IP].',
+      },
+      {
+        order: 8,
+        type: 'internal-host',
+        pattern:
+          'localhost and *.local / *.internal hosts with optional port become [REDACTED:HOST].',
+      },
+    ],
+    recommendedTier: {
+      private: ['api-key', 'bearer-token', 'provider-token', 'path', 'env-pair'],
+      sanitized: ['email', 'ip-address', 'internal-host'],
+      public: 'No redactions detected.',
+    },
+    synthesizeFlow:
+      'POST /api/synthesize sanitizes title and summary separately, sets intent.title and intent.summary to the sanitized text, joins sanitize.sanitizedText as `${sanitizedTitle}\\n\\n${sanitizedSummary}`, unions redactions (title first), and picks the stricter recommendedTier. tags, offers, and needs are trimmed, de-duplicated, empty entries dropped, and each term is passed through sanitizeContext before storage. intent.sanitized is true when any redaction occurred or privacy is "sanitized".',
+    privacyPreserved:
+      'The submitted privacy tier is never upgraded or downgraded by the server; recommendedTier is advisory.',
+  },
+};
+
+const PROTOCOL = {
+  name: SERVICE_NAME,
+  title: 'Agenet Agent Network Protocol',
+  version: API_VERSION,
+  protocolVersion: API_VERSION,
+  description:
+    'Canonical machine-readable protocol for the agenet.si Agent Network V1: task intents, privacy-tiered dispatch, pooled and emergent goal synthesis, and the live stateless Worker API.',
+  homepage: 'https://agenet.si',
+  documentation: 'https://agenet.si/docs',
+  apiBase: 'https://agenet.si/api',
+  enums: {
+    PrivacyTier: [...PRIVACY_TIERS],
+    SignalKind: [...SIGNAL_KINDS],
+    GoalKind: [...GOAL_KINDS],
+    GoalStatus: [...GOAL_STATUSES],
+    IntentStatus: [...INTENT_STATUSES],
+    VerificationMethod: [...VERIFICATION_METHODS],
+    WorkerKind: [...WORKER_KINDS],
+    ArtifactKind: [...ARTIFACT_KINDS],
+    LedgerEntryType: [...LEDGER_ENTRY_TYPES],
+    SanitizeRedactionType: [...SANITIZE_REDACTION_TYPES],
+    AnalysisAction: [...ANALYSIS_ACTIONS],
+  },
+  schemas: PROTOCOL_SCHEMAS,
+  examples: {
+    Intent: EXAMPLE_INTENT,
+    SynthesizedGoal: EXAMPLE_GOAL,
+    DispatchRequest: EXAMPLE_DISPATCH_REQUEST,
+    SanitizeRequest: EXAMPLE_SANITIZE_REQUEST,
+    SanitizeResult: EXAMPLE_SANITIZE_RESULT,
+    SynthesizeRequest: EXAMPLE_SYNTHESIZE_REQUEST,
+  },
+  endpoints: PROTOCOL_ENDPOINTS,
+  synthesis: SYNTHESIS_DOCUMENTATION,
+  http: HTTP_DOCUMENTATION,
+};
+
+/* -------------------------------------------------------------------------- */
+/* Endpoint handlers                                                          */
+/* -------------------------------------------------------------------------- */
+
+function healthPayload(): {
+  ok: true;
+  service: typeof SERVICE_NAME;
+  version: typeof API_VERSION;
+  timestamp: string;
+} {
+  return {
+    ok: true,
+    service: SERVICE_NAME,
+    version: API_VERSION,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+async function handleSanitize(request: Request): Promise<Response> {
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) return parsed.response;
+
+  const text = parsed.body.text;
+  if (typeof text !== 'string') {
+    return errorResponse(400, 'VALIDATION_ERROR', 'Field "text" is required and must be a string.');
+  }
+  if (text.trim().length === 0) {
+    return errorResponse(
+      400,
+      'VALIDATION_ERROR',
+      'Field "text" must contain at least one non-whitespace character.',
+    );
+  }
+  return jsonResponse(sanitizeContext(text));
+}
+
+async function handleSynthesize(request: Request): Promise<Response> {
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) return parsed.response;
+
+  const validation = parseSynthesizeInput(parsed.body);
+  if (!validation.ok) {
+    return errorResponse(400, 'VALIDATION_ERROR', validation.message);
+  }
+  const input = validation.input;
+
+  const titleSanitized = sanitizeContext(input.title);
+  const summarySanitized = sanitizeContext(input.summary);
+  const sanitize: SanitizeResult = {
+    sanitizedText: `${titleSanitized.sanitizedText}\n\n${summarySanitized.sanitizedText}`,
+    redactions: [...titleSanitized.redactions, ...summarySanitized.redactions],
+    recommendedTier: highestTier(titleSanitized.recommendedTier, summarySanitized.recommendedTier),
+  };
+
+  const intent: Intent = {
+    id: makeId('intent'),
+    title: titleSanitized.sanitizedText,
+    summary: summarySanitized.sanitizedText,
+    signal: input.signal,
+    privacy: input.privacy,
+    tags: cleanTerms(input.tags),
+    offers: cleanTerms(input.offers),
+    needs: cleanTerms(input.needs),
+    budgetCredits: input.budgetCredits,
+    author: 'API',
+    createdAt: new Date().toISOString(),
+    status: 'open',
+    sanitized: sanitize.redactions.length > 0 || input.privacy === 'sanitized',
+  };
+
+  const seed = createSeedState();
+  const analysis: AnalysisResult = analyzeIntent(intent, seed.intents, seed.workers);
+
+  // The response is deliberately flat: analysis fields live at the top level,
+  // and nullable fields are always present so JSON consumers see a stable shape.
+  return jsonResponse({
+    ok: true,
+    intent,
+    sanitize,
+    ...analysis,
+    goal: analysis.goal ?? null,
+    reuseHint: analysis.reuseHint ?? null,
+    dispatch: analysis.dispatch ?? null,
+    matchCount: analysis.matches.length,
+  });
+}
+
+async function routeApi(request: Request, pathname: string): Promise<Response> {
+  switch (pathname) {
+    case '/api/health': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      return jsonResponse(healthPayload());
+    }
+    case '/api/protocol': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      return jsonResponse(PROTOCOL);
+    }
+    case '/api/seed': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      const state = createSeedState();
+      const spotPrice = computeSpotPrice(state.workers, state.goals);
+      return jsonResponse({ ...state, spotPrice });
+    }
+    case '/api/sanitize': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      return handleSanitize(request);
+    }
+    case '/api/synthesize': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      return handleSynthesize(request);
+    }
+    default:
+      return errorResponse(
+        404,
+        'NOT_FOUND',
+        `No API endpoint matches ${pathname}. See GET /api/protocol for the endpoint list.`,
+      );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Worker entry point                                                         */
+/* -------------------------------------------------------------------------- */
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    // Everything outside /api/* is static-assets territory (including SPA
+    // fallback for deep links). Pass the original request through untouched.
+    if (!url.pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    try {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: API_HEADERS });
+      }
+      return await routeApi(request, url.pathname);
+    } catch (error) {
+      console.error('[agenet] unhandled API error', error);
+      return errorResponse(
+        500,
+        'INTERNAL_ERROR',
+        'Unexpected server error while handling the API request.',
+      );
+    }
+  },
+};

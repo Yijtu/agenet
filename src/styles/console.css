@@ -1,0 +1,614 @@
+/* ==========================================================================
+ * agenet.si — `/console` Teenage Engineering 1U Rack & One-Line Decision Deck
+ * ========================================================================== */
+
+.console-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.rack-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.rack-title {
+  margin-top: 8px;
+  font-family: var(--font-display);
+  font-size: clamp(28px, 3vw, 42px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.rack-title .is-accent {
+  color: var(--accent);
+}
+
+.rack-lede {
+  margin-top: 10px;
+  color: var(--fg-muted);
+  font-size: 14px;
+}
+
+.rack-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.rack-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 16px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.rack-gauge-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.rack-gauge-val small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg-faint);
+}
+
+/* Top Split: Inbox + Handheld IM Device */
+.rack-command-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.console-panel-head h2 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.console-panel-hint {
+  color: var(--fg-faint);
+  font-size: 11.5px;
+}
+
+/* One-Line Inbox */
+.console-inbox-list li + li {
+  border-top: 1px solid var(--hair);
+}
+
+.console-inbox-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.console-inbox-row:hover {
+  background: var(--surface-2);
+}
+
+.console-inbox-row.is-selected {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.console-inbox-select {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-align: left;
+}
+
+.console-inbox-recap {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+.console-inbox-cost {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+.console-inbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.console-inbox-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 20px;
+}
+
+.console-inbox-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--sig-green-tint);
+  color: var(--sig-green);
+}
+
+.console-inbox-empty-title {
+  font-weight: 600;
+}
+
+.console-inbox-empty-hint {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+/* Handheld IM Terminal */
+.console-nomobile {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sig-green);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.console-im-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.console-channels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+}
+
+.console-channel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.console-channel[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--fg-invert);
+  font-weight: 600;
+}
+
+.console-im-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.console-im-pick-label {
+  flex: none;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+}
+
+.console-im-window {
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.console-im-window-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.console-im-window-time {
+  margin-left: auto;
+  color: var(--fg-faint);
+}
+
+.console-im-window-body {
+  padding: 14px;
+}
+
+.console-im-bubble {
+  padding: 13px 14px;
+  border: 1px solid var(--hair);
+  border-left: 3px solid var(--sig-blue);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.console-im-window[data-channel='telegram'] .console-im-bubble {
+  border-left-color: var(--sig-green);
+}
+
+.console-im-window[data-channel='discord'] .console-im-bubble {
+  border-left-color: var(--accent);
+}
+
+.console-im-text {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.console-im-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.console-im-cost {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.console-im-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* 1U Hardware Compute Node Rack */
+.console-spot {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.console-spot-rate {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.console-workers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px;
+}
+
+.console-worker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.console-worker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.console-worker-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.console-worker-name {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-worker-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-worker-state {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+/* Machined Rocker Power Switch */
+.console-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.console-switch[aria-checked='true'] {
+  border-color: var(--sig-green);
+  background: var(--sig-green);
+}
+
+.console-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform var(--dur-1) var(--ease-spring);
+}
+
+.console-switch[aria-checked='true'] .console-switch-thumb {
+  transform: translateX(18px);
+}
+
+.console-worker-sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.console-worker-usage {
+  display: inline-flex;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.console-worker-usage-label {
+  color: var(--fg-faint);
+}
+
+.console-worker-caps {
+  padding: 6px 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-worker-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+
+.console-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.console-control-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.console-control-label {
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+
+.console-control-readout {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.console-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.console-seg-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.console-seg-option[aria-pressed='true'] {
+  background: var(--surface-3);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.console-tier-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.console-tier-dot.is-public {
+  background: var(--sig-green);
+}
+.console-tier-dot.is-sanitized {
+  background: var(--sig-amber);
+}
+.console-tier-dot.is-private {
+  background: var(--sig-red);
+}
+
+/* Machined Hardware Fader Slider */
+.console-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  outline: none;
+}
+
+.console-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 18px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: var(--accent);
+  cursor: pointer;
+}
+
+.console-community {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-top: 1px solid var(--hair);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* Swiss Bank-Tape Ledger */
+.console-ledger-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.console-compliance {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+
+.console-ledger-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ledger-spark {
+  width: 110px;
+  height: 28px;
+}
+
+.console-ledger-balance {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.console-ledger-balance-value {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.console-ledger-balance-unit,
+.console-ledger-count {
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+
+.console-ledger-table .num {
+  text-align: right;
+}
+
+.console-col-time {
+  color: var(--fg-faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.console-delta.is-positive {
+  color: var(--sig-green);
+  font-weight: 600;
+}
+
+.console-delta.is-negative {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+@media (max-width: 1080px) {
+  .rack-command-grid,
+  .console-workers {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .console-inbox-row {
+    grid-template-columns: 1fr;
+  }
+  .ledger-spark {
+    display: none;
+  }
+}
