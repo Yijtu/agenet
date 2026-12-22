@@ -289,6 +289,8 @@ const networkListeners = new Set<() => void>();
 const completionTimers = new Map<string, TimerHandle>();
 let undoRecord: UndoRecord | null = null;
 let state: NetworkState = loadInitialState();
+let storageMode: 'd1' | 'local' = 'local';
+let lastSyncError: string | null = null;
 
 function notifyNetwork(): void {
   for (const listener of [...networkListeners]) listener();
@@ -299,6 +301,60 @@ function applyState(next: NetworkState): void {
   state = next;
   persist(state);
   notifyNetwork();
+}
+
+function isBrowserRuntime(): boolean {
+  return typeof globalThis !== 'undefined' && typeof (globalThis as { window?: unknown }).window !== 'undefined';
+}
+
+export function getStorageMode(): 'd1' | 'local' {
+  return storageMode;
+}
+
+export function getSyncError(): string | null {
+  return lastSyncError;
+}
+
+export function useStorageMode(): 'd1' | 'local' {
+  return useSyncExternalStore(
+    (listener) => {
+      networkListeners.add(listener);
+      return () => {
+        networkListeners.delete(listener);
+      };
+    },
+    getStorageMode,
+    getStorageMode,
+  );
+}
+
+/**
+ * Hydrate client network state from Cloudflare D1 (`GET /api/network`).
+ * Preserves local-only private dispatches; gracefully stays on local state if
+ * running offline or against a static preview without Worker API.
+ */
+export async function syncNetworkFromApi(): Promise<boolean> {
+  if (!isBrowserRuntime()) return false;
+  try {
+    const res = await fetch('/api/network', { credentials: 'same-origin' });
+    if (!res.ok) return false;
+    const payload = (await res.json()) as Record<string, unknown>;
+    const normalized = normalizeState(payload);
+    if (!normalized) return false;
+
+    const merged: NetworkState = {
+      ...normalized,
+      // Keep local private dispatches strictly on-device.
+      dispatches: state.dispatches,
+    };
+    storageMode = payload.storage === 'd1' ? 'd1' : 'local';
+    lastSyncError = null;
+    applyState(merged);
+    return true;
+  } catch (err) {
+    lastSyncError = err instanceof Error ? err.message : String(err);
+    return false;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -659,6 +715,34 @@ export function submitIntent(input: CreateIntentInput): SubmitIntentResult {
 
   undoRecord = null;
   applyState(next);
+
+  // Sync non-private intents to Cloudflare D1 in the background (strictly never send private intents).
+  if (isBrowserRuntime() && intent.privacy !== 'private') {
+    void fetch('/api/intents', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: intent.title,
+        summary: intent.summary,
+        signal: intent.signal,
+        privacy: intent.privacy,
+        tags: intent.tags,
+        offers: intent.offers,
+        needs: intent.needs,
+        budgetCredits: intent.budgetCredits,
+        author: intent.author,
+      }),
+    })
+      .then((res) => {
+        if (res.ok) return syncNetworkFromApi();
+        return undefined;
+      })
+      .catch(() => {
+        /* keep optimistic local state if offline */
+      });
+  }
+
   return { intent, analysis, sanitize };
 }
 
@@ -711,6 +795,23 @@ export function approveProposal(proposalId: string): boolean {
   };
   if (goal && willComplete) scheduleCompletion(goal.id, true);
   applyState(next);
+
+  if (isBrowserRuntime()) {
+    void fetch(`/api/goals/${encodeURIComponent(proposal.goalId)}/approve`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve' }),
+    })
+      .then((res) => {
+        if (res.ok) return syncNetworkFromApi();
+        return undefined;
+      })
+      .catch(() => {
+        /* optimistic state retained */
+      });
+  }
+
   return true;
 }
 
@@ -729,6 +830,23 @@ export function dismissProposal(proposalId: string): boolean {
 
   undoRecord = { state: snapshot, timerGoalIds: [] };
   applyState(next);
+
+  if (isBrowserRuntime()) {
+    void fetch(`/api/goals/${encodeURIComponent(proposal.goalId)}/approve`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'dismiss' }),
+    })
+      .then((res) => {
+        if (res.ok) return syncNetworkFromApi();
+        return undefined;
+      })
+      .catch(() => {
+        /* optimistic state retained */
+      });
+  }
+
   return true;
 }
 
@@ -797,6 +915,21 @@ export function joinPool(goalId: string): boolean {
 
   undoRecord = null;
   applyState(next);
+
+  if (isBrowserRuntime()) {
+    void fetch(`/api/goals/${encodeURIComponent(goalId)}/join`, {
+      method: 'POST',
+      credentials: 'same-origin',
+    })
+      .then((res) => {
+        if (res.ok) return syncNetworkFromApi();
+        return undefined;
+      })
+      .catch(() => {
+        /* optimistic state retained */
+      });
+  }
+
   return true;
 }
 
@@ -826,6 +959,23 @@ export function dispatchGoal(goalId: string): boolean {
   undoRecord = null;
   applyState(next);
   scheduleCompletion(goal.id, true);
+
+  if (isBrowserRuntime()) {
+    void fetch(`/api/goals/${encodeURIComponent(goalId)}/approve`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve' }),
+    })
+      .then((res) => {
+        if (res.ok) return syncNetworkFromApi();
+        return undefined;
+      })
+      .catch(() => {
+        /* optimistic state retained */
+      });
+  }
+
   return true;
 }
 
@@ -876,3 +1026,8 @@ export function resetDemoState(): void {
 
 /* Resume simulated completions for goals that were running before a reload. */
 armRunningGoals();
+
+/* Hydrate live Cloudflare D1 state on browser startup. */
+if (isBrowserRuntime()) {
+  void syncNetworkFromApi();
+}
