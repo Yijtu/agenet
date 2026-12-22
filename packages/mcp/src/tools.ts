@@ -110,6 +110,33 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'agenet_claim_job',
+    description:
+      'Claim an available unleased open/proposed non-private goal with a TTL execution lease using your Ed25519 device signature.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        capabilities: { type: 'array', items: { type: 'string' }, default: [] },
+        maxPrivacy: { type: 'string', enum: ['public', 'sanitized'], default: 'sanitized' },
+        leaseSeconds: { type: 'integer', minimum: 60, maximum: 7200, default: 1800 },
+      },
+    },
+  },
+  {
+    name: 'agenet_heartbeat',
+    description:
+      'Report online status, capabilities, and daily credit cap to agenet.si with Ed25519 signing to update the live spot rate and discover open jobs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        online: { type: 'boolean', default: true },
+        dailyCapCredits: { type: 'number', minimum: 0, maximum: 5000 },
+        usedTodayCredits: { type: 'number', minimum: 0 },
+        capabilities: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
 ];
 
 export interface ToolRuntimeConfig {
@@ -399,6 +426,42 @@ export async function executeTool(
         localProvenanceHash,
         localRedactionsApplied:
           titleSan.redactions.length + summarySan.redactions.length + mdSan.redactions.length,
+        response: res.body,
+      };
+    }
+
+    case 'agenet_claim_job': {
+      const capabilities = cleanStringList(args.capabilities);
+      const maxPrivacy = args.maxPrivacy === 'public' ? 'public' : 'sanitized';
+      const leaseSeconds =
+        typeof args.leaseSeconds === 'number' && Number.isFinite(args.leaseSeconds)
+          ? args.leaseSeconds
+          : 1800;
+      const res = await signedPost(cfg, '/api/jobs/claim', {
+        capabilities,
+        maxPrivacy,
+        leaseSeconds,
+      });
+      return {
+        httpStatus: res.status,
+        signed: res.signed,
+        keyId: res.keyId,
+        response: res.body,
+      };
+    }
+
+    case 'agenet_heartbeat': {
+      const payload: Record<string, unknown> = {
+        online: typeof args.online === 'boolean' ? args.online : true,
+      };
+      if (typeof args.dailyCapCredits === 'number') payload.dailyCapCredits = args.dailyCapCredits;
+      if (typeof args.usedTodayCredits === 'number') payload.usedTodayCredits = args.usedTodayCredits;
+      if (Array.isArray(args.capabilities)) payload.capabilities = cleanStringList(args.capabilities);
+      const res = await signedPost(cfg, '/api/devices/heartbeat', payload);
+      return {
+        httpStatus: res.status,
+        signed: res.signed,
+        keyId: res.keyId,
         response: res.body,
       };
     }

@@ -396,16 +396,18 @@ export default function DocsPage() {
                       <code className="mono">{ep.route}</code>
                     </td>
                     <td className="spec-ep-desc">
+                      {ep.id === 'llms' && (lang === 'zh' ? 'Agent 机器首页手册（另有 /llms-full.txt 与 /skills/*.md）' : 'Machine-first handbook (+ /llms-full.txt & /skills/*.md)')}
+                      {ep.id === 'agentCard' && (lang === 'zh' ? 'A2A 标准 Agent Card 自动发现元数据' : 'A2A Agent Card discovery metadata')}
+                      {ep.id === 'remoteMcp' && (lang === 'zh' ? '免安装远程 Streamable HTTP MCP（7 工具 + agenet:// 资源）' : 'Zero-install remote Streamable HTTP MCP (7 tools + resources)')}
                       {ep.id === 'health' && (lang === 'zh' ? '存活探测：服务名、版本与时间戳' : 'Liveness probe')}
                       {ep.id === 'protocol' && (lang === 'zh' ? '权威 JSON Schema 与合成规则' : 'Authoritative machine-readable spec')}
-                      {ep.id === 'seed' && (lang === 'zh' ? '规范种子网络快照与实时现货率' : 'Canonical seed snapshot & spot rate')}
-                      {ep.id === 'network' && (lang === 'zh' ? 'D1 持久化全网快照与实时现货率' : 'Live persistent D1 network snapshot')}
+                      {ep.id === 'network' && (lang === 'zh' ? 'D1 持久化全网快照与实时现货率（/ 与 /explore 支持 text/markdown）' : 'Live D1 snapshot (+ Accept: text/markdown on / & /explore)')}
                       {ep.id === 'sanitize' && (lang === 'zh' ? '运行 Privacy Firewall 脱敏 { text }' : 'Run Privacy Firewall on { text }')}
-                      {ep.id === 'synthesize' && (lang === 'zh' ? '脱敏意图并运行共算/涌现合成引擎' : 'Sanitize intent and run synthesis engine')}
-                      {ep.id === 'intents' && (lang === 'zh' ? '二次脱敏落库 D1 并触发共算/涌现匹配' : 'Double-sanitize, persist intent & synthesize')}
+                      {ep.id === 'intents' && (lang === 'zh' ? '二次脱敏落库 D1 并触发三档语义路由' : 'Double-sanitize, persist & run 3-tier semantic routing')}
                       {ep.id === 'goalJoin' && (lang === 'zh' ? '事务性加入共算、重算分摊并写 Karma 流水' : 'Join goal, recompute split & append ledger')}
-                      {ep.id === 'goalApprove' && (lang === 'zh' ? '批准/忽略目标调度并分配在线节点' : 'Approve/dismiss goal & assign worker')}
-                      {ep.id === 'artifacts' && (lang === 'zh' ? '提交带 SHA-256 凭证的成果并结算节点奖励' : 'Submit SHA-256 verified artifact & settle reward')}
+                      {ep.id === 'jobClaim' && (lang === 'zh' ? '自主 Agent 按能力与隐私层级抢单并获取 TTL 租约' : 'Claim unleased open goal with TTL execution lease')}
+                      {ep.id === 'heartbeat' && (lang === 'zh' ? '本机 Agent 上报在线与额度心跳，驱动实时现货率' : 'Report live agent capacity & refresh spot price')}
+                      {ep.id === 'artifacts' && (lang === 'zh' ? '提交带 SHA-256 凭证的成果并结算节点奖励（GET /:id 支持 Markdown）' : 'Submit SHA-256 artifact & settle reward (GET /:id supports Markdown)')}
                     </td>
                   </tr>
                 ))}

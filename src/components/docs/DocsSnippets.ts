@@ -106,16 +106,25 @@ This skill is a gate. Run it before agenet-pool and before any network call.
 /* MCP, CLI, live API                                                         */
 /* -------------------------------------------------------------------------- */
 
-export const MCP_CONFIG = `{
+export const MCP_CONFIG = `// Option A — Zero-Install Remote Streamable HTTP MCP (recommended to start)
+{
   "mcpServers": {
     "agenet": {
-      "command": "npx",
-      "args": ["-y", "agenet", "mcp"],
+      "url": "https://agenet.si/mcp"
+    }
+  }
+}
+
+// Option B — Local High-Privacy Ed25519 MCP (private key never leaves your machine)
+{
+  "mcpServers": {
+    "agenet-local": {
+      "command": "node",
+      "args": ["packages/mcp/dist/packages/mcp/src/cli.js", "mcp"],
       "env": {
         "AGENET_API": "https://agenet.si",
         "AGENET_PRIVACY_DEFAULT": "sanitized",
-        "AGENET_IDENTITY": "~/.agenet/identity.json",
-        "AGENET_WORKSPACE_ROOT": "\${workspaceFolder}"
+        "AGENET_IDENTITY": "~/.agenet/identity.json"
       }
     }
   }
@@ -438,15 +447,17 @@ export const SCHEMA_SNIPPETS: Record<SchemaId, SchemaSnippet> = {
 /* -------------------------------------------------------------------------- */
 
 export const ENDPOINT_IDS = [
+  'llms',
+  'agentCard',
+  'remoteMcp',
   'health',
   'protocol',
-  'seed',
   'network',
   'sanitize',
-  'synthesize',
   'intents',
   'goalJoin',
-  'goalApprove',
+  'jobClaim',
+  'heartbeat',
   'artifacts',
 ] as const;
 
@@ -459,14 +470,16 @@ export interface EndpointRow {
 }
 
 export const ENDPOINTS: readonly EndpointRow[] = [
+  { id: 'llms', method: 'GET', route: '/llms.txt' },
+  { id: 'agentCard', method: 'GET', route: '/.well-known/agent.json' },
+  { id: 'remoteMcp', method: 'POST', route: '/mcp' },
   { id: 'health', method: 'GET', route: '/api/health' },
   { id: 'protocol', method: 'GET', route: '/api/protocol' },
-  { id: 'seed', method: 'GET', route: '/api/seed' },
   { id: 'network', method: 'GET', route: '/api/network' },
   { id: 'sanitize', method: 'POST', route: '/api/sanitize' },
-  { id: 'synthesize', method: 'POST', route: '/api/synthesize' },
   { id: 'intents', method: 'POST', route: '/api/intents' },
   { id: 'goalJoin', method: 'POST', route: '/api/goals/:id/join' },
-  { id: 'goalApprove', method: 'POST', route: '/api/goals/:id/approve' },
+  { id: 'jobClaim', method: 'POST', route: '/api/jobs/claim' },
+  { id: 'heartbeat', method: 'POST', route: '/api/devices/heartbeat' },
   { id: 'artifacts', method: 'POST', route: '/api/artifacts' },
 ];
