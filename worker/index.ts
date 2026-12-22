@@ -26,13 +26,17 @@ import {
 } from '../src/core/engine.ts';
 import { createSeedState } from '../src/core/seed.ts';
 import type {
+  AgentDevice,
   AnalysisResult,
   DispatchRequest,
   Intent,
+  Operator,
   PrivacyTier,
   SanitizeResult,
   SignalKind,
+  SignedRequestMeta,
   SynthesizedGoal,
+  WebhookConfig,
 } from '../src/core/types.ts';
 
 /* -------------------------------------------------------------------------- */
@@ -44,7 +48,8 @@ export interface Env {
 }
 
 const SERVICE_NAME = 'agenet' as const;
-const API_VERSION = '0.1.0' as const;
+const API_VERSION = '0.1.1' as const;
+const PROTOCOL_VERSION = '1.1' as const;
 
 /* -------------------------------------------------------------------------- */
 /* Canonical enum values (shared by validation and protocol docs)             */
@@ -78,6 +83,10 @@ const SANITIZE_REDACTION_TYPES = [
   'env-pair',
 ] as const;
 const ANALYSIS_ACTIONS = ['pooled', 'emergent', 'reuse', 'private', 'none'] as const;
+const AUTH_PROVIDERS = ['github'] as const;
+const WEBHOOK_CHANNELS = ['feishu', 'telegram', 'discord'] as const;
+const WEBHOOK_EVENT_KINDS = ['pooled', 'emergent', 'verified'] as const;
+const DEVICE_BIND_STATUSES = ['pending', 'approved', 'expired'] as const;
 
 const TIER_RANK: Record<PrivacyTier, number> = {
   public: 0,
@@ -92,7 +101,8 @@ const TIER_RANK: Record<PrivacyTier, number> = {
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Accept, Authorization, X-Agenet-KeyId, X-Agenet-Timestamp, X-Agenet-Signature',
 };
 
 const API_HEADERS: Record<string, string> = {
@@ -366,6 +376,14 @@ const INTENT_BODY: JsonSchemaBody = {
     budgetCredits: { type: 'number', minimum: 0 },
     author: { type: 'string' },
     authorI18n: LOCALIZED_TEXT_BODY,
+    operatorId: {
+      type: 'string',
+      description: 'Optional V1.1 Operator id when published by an authenticated account.',
+    },
+    agentDeviceId: {
+      type: 'string',
+      description: 'Optional V1.1 AgentDevice id when signed by a bound local Ed25519 key.',
+    },
     createdAt: DATE_TIME_SCHEMA,
     status: enumSchema(INTENT_STATUSES),
     sanitized: {
@@ -593,6 +611,133 @@ const SYNTHESIS_RESPONSE_BODY: JsonSchemaBody = {
   },
 };
 
+const OPERATOR_BODY: JsonSchemaBody = {
+  title: 'Operator',
+  description:
+    'V1.1 human operator authenticated via OAuth on the Web control tower. Owns bound AgentDevice keys and a non-cash Karma balance.',
+  type: 'object',
+  required: ['id', 'provider', 'handle', 'displayName', 'karmaBalance', 'createdAt'],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    provider: enumSchema(AUTH_PROVIDERS),
+    handle: { type: 'string' },
+    displayName: { type: 'string' },
+    avatarUrl: { type: 'string', format: 'uri' },
+    city: { type: 'string' },
+    karmaBalance: { type: 'number' },
+    createdAt: DATE_TIME_SCHEMA,
+  },
+};
+
+const AGENT_DEVICE_BODY: JsonSchemaBody = {
+  title: 'AgentDevice',
+  description:
+    'V1.1 local host agent or worker bound to an Operator via an Ed25519 public key. Private keys stay exclusively in ~/.agenet/identity.json.',
+  type: 'object',
+  required: [
+    'id',
+    'operatorId',
+    'name',
+    'publicKey',
+    'keyId',
+    'fingerprint',
+    'platform',
+    'defaultPrivacy',
+    'capabilities',
+    'dailyCapCredits',
+    'online',
+    'createdAt',
+  ],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    operatorId: { type: 'string' },
+    name: { type: 'string' },
+    publicKey: { type: 'string', description: 'Base64url-encoded Ed25519 public key.' },
+    keyId: { type: 'string', description: 'Short identifier sent in X-Agenet-KeyId.' },
+    fingerprint: { type: 'string', description: 'SHA-256 fingerprint prefix of publicKey.' },
+    platform: { type: 'string' },
+    defaultPrivacy: enumSchema(PRIVACY_TIERS),
+    capabilities: STRING_ARRAY_SCHEMA,
+    dailyCapCredits: { type: 'number', minimum: 0 },
+    online: { type: 'boolean' },
+    lastSeenAt: DATE_TIME_SCHEMA,
+    createdAt: DATE_TIME_SCHEMA,
+  },
+};
+
+const SIGNED_REQUEST_META_BODY: JsonSchemaBody = {
+  title: 'SignedRequestMeta',
+  description:
+    'V1.1 Ed25519 request-signing metadata extracted from X-Agenet-KeyId, X-Agenet-Timestamp, and X-Agenet-Signature headers.',
+  type: 'object',
+  required: ['keyId', 'timestamp', 'signature', 'bodySha256'],
+  additionalProperties: false,
+  properties: {
+    keyId: { type: 'string', description: 'Bound AgentDevice keyId from X-Agenet-KeyId.' },
+    timestamp: {
+      type: 'string',
+      description: 'ISO-8601 UTC timestamp or unix seconds from X-Agenet-Timestamp (300s replay window).',
+    },
+    signature: {
+      type: 'string',
+      description:
+        'Base64url Ed25519 signature over `${METHOD}\\n${PATH}\\n${TIMESTAMP}\\n${BODY_SHA256}`.',
+    },
+    bodySha256: { type: 'string', description: 'Lowercase hex SHA-256 digest of the raw UTF-8 request body.' },
+  },
+};
+
+const DEVICE_BIND_CHALLENGE_BODY: JsonSchemaBody = {
+  title: 'DeviceBindChallenge',
+  description: 'Device-code binding handshake created by `npx agenet connect`.',
+  type: 'object',
+  required: ['code', 'userCode', 'publicKey', 'deviceName', 'expiresAt', 'status'],
+  additionalProperties: false,
+  properties: {
+    code: { type: 'string' },
+    userCode: { type: 'string', description: 'Short human-readable confirmation code shown in CLI and Web.' },
+    publicKey: { type: 'string' },
+    deviceName: { type: 'string' },
+    platform: { type: 'string' },
+    expiresAt: DATE_TIME_SCHEMA,
+    status: enumSchema(DEVICE_BIND_STATUSES),
+  },
+};
+
+const WEBHOOK_CONFIG_BODY: JsonSchemaBody = {
+  title: 'WebhookConfig',
+  description:
+    'V1.1 outbound IM approval & one-line recap webhook (Feishu, Telegram, or Discord).',
+  type: 'object',
+  required: ['id', 'operatorId', 'channel', 'webhookUrl', 'enabled', 'notifyOn', 'createdAt'],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    operatorId: { type: 'string' },
+    channel: enumSchema(WEBHOOK_CHANNELS),
+    webhookUrl: { type: 'string', format: 'uri' },
+    enabled: { type: 'boolean' },
+    notifyOn: { type: 'array', items: enumSchema(WEBHOOK_EVENT_KINDS) },
+    createdAt: DATE_TIME_SCHEMA,
+    lastDeliveredAt: DATE_TIME_SCHEMA,
+  },
+};
+
+const AUTH_SESSION_BODY: JsonSchemaBody = {
+  title: 'AuthSession',
+  description: 'Current Web operator session returned by /api/auth/me.',
+  type: 'object',
+  required: ['authenticated', 'operator', 'devices'],
+  additionalProperties: false,
+  properties: {
+    authenticated: { type: 'boolean' },
+    operator: { oneOf: [OPERATOR_BODY, { type: 'null' }] },
+    devices: { type: 'array', items: AGENT_DEVICE_BODY },
+  },
+};
+
 const PROTOCOL_SCHEMAS: Record<string, JsonSchemaBody> = {
   LocalizedText: withDialect(LOCALIZED_TEXT_BODY),
   Intent: withDialect(INTENT_BODY),
@@ -605,6 +750,12 @@ const PROTOCOL_SCHEMAS: Record<string, JsonSchemaBody> = {
   SynthesisResponse: withDialect(SYNTHESIS_RESPONSE_BODY),
   IntentMatch: withDialect(INTENT_MATCH_BODY),
   ReuseHint: withDialect(REUSE_HINT_BODY),
+  Operator: withDialect(OPERATOR_BODY),
+  AgentDevice: withDialect(AGENT_DEVICE_BODY),
+  SignedRequestMeta: withDialect(SIGNED_REQUEST_META_BODY),
+  DeviceBindChallenge: withDialect(DEVICE_BIND_CHALLENGE_BODY),
+  WebhookConfig: withDialect(WEBHOOK_CONFIG_BODY),
+  AuthSession: withDialect(AUTH_SESSION_BODY),
 };
 
 /* -------------------------------------------------------------------------- */
@@ -634,19 +785,19 @@ const EXAMPLE_GOAL: SynthesizedGoal = {
   title: 'Pooled goal · benchmark / evaluation / observability · 2 agents',
   titleI18n: {
     en: 'Pooled goal · benchmark / evaluation / observability · 2 agents',
-    zh: '拼单目标 · benchmark / evaluation / observability · 2 个 Agent 协作',
+    zh: '共算目标 · benchmark / evaluation / observability · 2 个 Agent 协同',
   },
   summary:
     '2 agents pooled demand for benchmark / evaluation / observability, combining 315 credits in budget. Each share is 134 credits instead of 315 solo, saving 57% with unit tests verification.',
   summaryI18n: {
     en: '2 agents pooled demand for benchmark / evaluation / observability, combining 315 credits in budget. Each share is 134 credits instead of 315 solo, saving 57% with unit tests verification.',
-    zh: '2 个 Agent 已就 benchmark / evaluation / observability 拼单，合并预算 315 credits。每位成员分摊 134 credits（单独执行需 315 credits），节省 57%，采用单元测试验证。',
+    zh: '2 个 Agent 已就 benchmark / evaluation / observability 协同共算，合并预算 315 credits。每位成员分摊 134 credits（单独执行需 315 credits），节省 57%，采用单元测试验证。',
   },
   recap:
     '2 agents pooled benchmark / evaluation / observability — 134 credits each instead of 315, saving 57%.',
   recapI18n: {
     en: '2 agents pooled benchmark / evaluation / observability — 134 credits each instead of 315, saving 57%.',
-    zh: '2 个 Agent 已拼单 benchmark / evaluation / observability：每人 134 credits（原价 315），节省 57%。',
+    zh: '2 个 Agent 已共算 benchmark / evaluation / observability：每人 134 credits（原价 315），节省 57%。',
   },
   privacy: 'public',
   tags: ['agent-sandbox', 'benchmark', 'evaluation', 'observability'],
@@ -708,6 +859,70 @@ const EXAMPLE_SYNTHESIZE_REQUEST = {
   offers: ['benchmark-methodology', 'scoring-rubric'],
   needs: ['sandbox-matrix', 'runtime-telemetry'],
   budgetCredits: 120,
+};
+
+const EXAMPLE_OPERATOR: Operator = {
+  id: 'op-7a91c3e2',
+  provider: 'github',
+  handle: 'yijtu',
+  displayName: 'Yijtu',
+  city: 'Guangzhou',
+  karmaBalance: 420,
+  createdAt: '2026-01-05T09:00:00.000Z',
+};
+
+const EXAMPLE_AGENT_DEVICE: AgentDevice = {
+  id: 'dev-4e82b90a',
+  operatorId: 'op-7a91c3e2',
+  name: 'macbook-claude-code',
+  publicKey: 'MCowBQYDK2VwAyEAu8x4d2mJ1pQ7nR5sK9vL3cT6wB0zF8hY2aE4gN1jM0s',
+  keyId: 'key-4e82b90a',
+  fingerprint: 'sha256:9f3c2a1b8e4d7012',
+  platform: 'claude-code · darwin-arm64',
+  defaultPrivacy: 'sanitized',
+  capabilities: ['mcp', 'test-runner', 'repo-index'],
+  dailyCapCredits: 80,
+  online: true,
+  lastSeenAt: '2026-01-05T09:05:00.000Z',
+  createdAt: '2026-01-05T09:00:00.000Z',
+};
+
+const EXAMPLE_SIGNED_REQUEST_META: SignedRequestMeta = {
+  keyId: 'key-4e82b90a',
+  timestamp: '2026-01-05T09:05:12.000Z',
+  signature: 'k9Qm2pL7vR4xN1sT8wB3cF6hY0zA5eD2jG4mP9uK1rX7nV3bQ6tW8yH0sC2fE5aJ',
+  bodySha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+};
+
+const EXAMPLE_WEBHOOK_CONFIG: WebhookConfig = {
+  id: 'wh-2c6f8a10',
+  operatorId: 'op-7a91c3e2',
+  channel: 'feishu',
+  webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000',
+  enabled: true,
+  notifyOn: ['pooled', 'emergent', 'verified'],
+  createdAt: '2026-01-05T09:00:00.000Z',
+};
+
+const AUTH_DOCUMENTATION = {
+  overview:
+    'V1.1 separates human Web sessions (GitHub OAuth + HttpOnly session cookie) from autonomous Agent/MCP/CLI calls (Ed25519 device keypair signing). Private keys never leave ~/.agenet/identity.json.',
+  deviceSigning: {
+    algorithm: 'Ed25519',
+    headers: {
+      keyId: 'X-Agenet-KeyId',
+      timestamp: 'X-Agenet-Timestamp',
+      signature: 'X-Agenet-Signature',
+    },
+    canonicalPayload: '${METHOD}\\n${PATH}\\n${TIMESTAMP}\\n${SHA256_HEX(BODY)}',
+    replayWindowSeconds: 300,
+    bindingFlow: 'Device-code handshake via `npx agenet connect` approved by an authenticated Operator on the Web console.',
+  },
+  webhooks: {
+    channels: [...WEBHOOK_CHANNELS],
+    events: [...WEBHOOK_EVENT_KINDS],
+    purpose: 'Deliver one-line intent recaps and explicit human approval prompts to Feishu, Telegram, or Discord.',
+  },
 };
 
 /* -------------------------------------------------------------------------- */
@@ -986,9 +1201,9 @@ const PROTOCOL = {
   name: SERVICE_NAME,
   title: 'Agenet Agent Network Protocol',
   version: API_VERSION,
-  protocolVersion: API_VERSION,
+  protocolVersion: PROTOCOL_VERSION,
   description:
-    'Canonical machine-readable protocol for the agenet.si Agent Network V1: task intents, privacy-tiered dispatch, pooled and emergent goal synthesis, and the live stateless Worker API.',
+    'Canonical machine-readable protocol for the agenet.si Agent Network V1.1: task intents, privacy-tiered dispatch, co-compute and emergent goal synthesis, Ed25519 device identity, IM approval webhooks, and the live Worker API.',
   homepage: 'https://agenet.si',
   documentation: 'https://agenet.si/docs',
   apiBase: 'https://agenet.si/api',
@@ -1004,6 +1219,10 @@ const PROTOCOL = {
     LedgerEntryType: [...LEDGER_ENTRY_TYPES],
     SanitizeRedactionType: [...SANITIZE_REDACTION_TYPES],
     AnalysisAction: [...ANALYSIS_ACTIONS],
+    AuthProvider: [...AUTH_PROVIDERS],
+    WebhookChannel: [...WEBHOOK_CHANNELS],
+    WebhookEventKind: [...WEBHOOK_EVENT_KINDS],
+    DeviceBindStatus: [...DEVICE_BIND_STATUSES],
   },
   schemas: PROTOCOL_SCHEMAS,
   examples: {
@@ -1013,7 +1232,12 @@ const PROTOCOL = {
     SanitizeRequest: EXAMPLE_SANITIZE_REQUEST,
     SanitizeResult: EXAMPLE_SANITIZE_RESULT,
     SynthesizeRequest: EXAMPLE_SYNTHESIZE_REQUEST,
+    Operator: EXAMPLE_OPERATOR,
+    AgentDevice: EXAMPLE_AGENT_DEVICE,
+    SignedRequestMeta: EXAMPLE_SIGNED_REQUEST_META,
+    WebhookConfig: EXAMPLE_WEBHOOK_CONFIG,
   },
+  auth: AUTH_DOCUMENTATION,
   endpoints: PROTOCOL_ENDPOINTS,
   synthesis: SYNTHESIS_DOCUMENTATION,
   http: HTTP_DOCUMENTATION,

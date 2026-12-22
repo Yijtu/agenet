@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 .graph_state
 graph.html
+.loop-state.json

@@ -62,13 +62,15 @@ const SCHEMA_TAB_ITEMS: readonly DocsTabItem<SchemaId>[] = [
   { id: 'goal', label: 'SynthesizedGoal', testId: 'docs-schema-goal' },
   { id: 'worker', label: 'WorkerPolicy', testId: 'docs-schema-worker' },
   { id: 'dispatch', label: 'DispatchRequest', testId: 'docs-schema-dispatch' },
+  { id: 'identity', label: 'Identity · Ed25519', testId: 'docs-schema-identity' },
+  { id: 'webhook', label: 'WebhookConfig', testId: 'docs-schema-webhook' },
 ];
 
 const GUARANTEES = {
   zh: [
     {
       title: '私有任务永不越界',
-      body: 'Private 任务的原始上下文永不离开本地 Agent：不进入列表、不参与拼单，也不会派发给社区 Worker。身份采用本地 Ed25519 密钥对，私钥不出本机。',
+      body: 'Private 任务的原始上下文永不离开本地 Agent：不进入列表、不参与共算，也不会派发给社区 Worker。身份采用本地 Ed25519 密钥对，私钥不出本机。',
     },
     {
       title: '广播前强制过隐私屏障',
@@ -76,7 +78,7 @@ const GUARANTEES = {
     },
     {
       title: '非现金互助 Karma 积分',
-      body: 'V1 仅使用非现金互助积分，不提供法币充值、提现或资金托管。积分仅用于衡量拼单算力分摊与闲置节点贡献。',
+      body: 'V1 仅使用非现金互助积分，不提供法币充值、提现或资金托管。积分仅用于衡量协同共算分摊与闲置节点贡献。',
     },
     {
       title: '零上游账户托管',
@@ -189,7 +191,7 @@ export default function DocsPage() {
         <div className="spec-meta mono">
           <div>
             <span className="mono-label">PROTOCOL</span>
-            <strong>v0.1.0</strong>
+            <strong>v1.1 · 0.1.1</strong>
           </div>
           <div>
             <span className="mono-label">MACHINE SPEC</span>
@@ -208,7 +210,7 @@ export default function DocsPage() {
             <h2>{lang === 'zh' ? '实时 Worker API 实验室' : 'Live Worker API Sandbox'}</h2>
             <p>
               {lang === 'zh'
-                ? '真实请求运行中的本地 / 边缘 Worker，立即看到脱敏结果、拼单合成与响应耗时。'
+                ? '真实请求运行中的本地 / 边缘 Worker，立即看到脱敏结果、共算合成与响应耗时。'
                 : 'Hits the real Worker runtime live—inspect redactions, synthesis output, and latency.'}
             </p>
           </div>
@@ -398,7 +400,7 @@ export default function DocsPage() {
                       {ep.id === 'protocol' && (lang === 'zh' ? '权威 JSON Schema 与合成规则' : 'Authoritative machine-readable spec')}
                       {ep.id === 'seed' && (lang === 'zh' ? '规范种子网络快照与实时现货率' : 'Canonical seed snapshot & spot rate')}
                       {ep.id === 'sanitize' && (lang === 'zh' ? '运行 Privacy Firewall 脱敏 { text }' : 'Run Privacy Firewall on { text }')}
-                      {ep.id === 'synthesize' && (lang === 'zh' ? '脱敏意图并运行拼单/涌现合成引擎' : 'Sanitize intent and run synthesis engine')}
+                      {ep.id === 'synthesize' && (lang === 'zh' ? '脱敏意图并运行共算/涌现合成引擎' : 'Sanitize intent and run synthesis engine')}
                     </td>
                   </tr>
                 ))}

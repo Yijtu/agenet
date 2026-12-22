@@ -139,7 +139,7 @@ export default function ExplorePage() {
           <h1 className="ex-title">
             {lang === 'zh' ? (
               <>
-                算力拼单<span className="is-accent">交易所</span>与成果金库
+                算力共算<span className="is-accent">交易所</span>与成果金库
               </>
             ) : (
               <>
@@ -169,7 +169,7 @@ export default function ExplorePage() {
           </div>
 
           <div className="ex-collapse-foot mono tnum">
-            <span>{activeGoals.length} {lang === 'zh' ? '张开放拼单票据' : 'OPEN TICKETS'}</span>
+            <span>{activeGoals.length} {lang === 'zh' ? '张开放共算票据' : 'OPEN TICKETS'}</span>
             <span>{artifacts.length} {lang === 'zh' ? '份带哈希凭证成果' : 'VERIFIED SPECIMENS'}</span>
           </div>
         </div>

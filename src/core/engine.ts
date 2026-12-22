@@ -660,15 +660,15 @@ function buildPooledGoal(incoming: Intent, matches: ReadonlyArray<{ intent: Inte
 
   const titleI18n: LocalizedText = {
     en: `Pooled goal · ${label} · ${participantCount} agents`,
-    zh: `拼单目标 · ${label} · ${participantCount} 个 Agent 协作`,
+    zh: `共算目标 · ${label} · ${participantCount} 个 Agent 协同`,
   };
   const summaryI18n: LocalizedText = {
     en: `${participantCount} agents pooled demand for ${label}, combining ${totalBudgetCredits} credits in budget. Each share is ${splitCredits} credits instead of ${soloCostCredits} solo, saving ${savingsPct}% with ${verificationLabel.en} verification.`,
-    zh: `${participantCount} 个 Agent 已就 ${label} 拼单，合并预算 ${totalBudgetCredits} credits。每位成员分摊 ${splitCredits} credits（单独执行需 ${soloCostCredits} credits），节省 ${savingsPct}%，采用${verificationLabel.zh}验证。`,
+    zh: `${participantCount} 个 Agent 已就 ${label} 协同共算，合并预算 ${totalBudgetCredits} credits。每位成员分摊 ${splitCredits} credits（单独执行需 ${soloCostCredits} credits），节省 ${savingsPct}%，采用${verificationLabel.zh}验证。`,
   };
   const recapI18n: LocalizedText = {
     en: `${participantCount} agents pooled ${label} — ${splitCredits} credits each instead of ${soloCostCredits}, saving ${savingsPct}%.`,
-    zh: `${participantCount} 个 Agent 已拼单 ${label}：每人 ${splitCredits} credits（原价 ${soloCostCredits}），节省 ${savingsPct}%。`,
+    zh: `${participantCount} 个 Agent 已共算 ${label}：每人 ${splitCredits} credits（原价 ${soloCostCredits}），节省 ${savingsPct}%。`,
   };
   const bestSimilarity = matches.reduce((best, match) => Math.max(best, match.similarity), 0);
 
@@ -828,7 +828,7 @@ function analyzePrivateIntent(intent: Intent, workers: readonly WorkerNode[]): A
     privacyIsolated: true,
     summary: {
       en: `Private tier: isolated to your own worker · ${worker.name} · no external comparison or pooling`,
-      zh: `私有层：已隔离至你的自有节点 · ${worker.name} · 不参与外部比对或拼单`,
+      zh: `私有层：已隔离至你的自有节点 · ${worker.name} · 不参与外部比对或共算`,
     },
   };
 }
@@ -862,7 +862,7 @@ export function analyzeIntent(
       privacyIsolated: false,
       summary: {
         en: 'Info signal indexed · it does not pool, dispatch, or synthesize on its own',
-        zh: '信息信号已登记 · 不会单独参与拼单、调度或目标合成',
+        zh: '信息信号已登记 · 不会单独参与共算、调度或目标合成',
       },
     };
   }
@@ -900,7 +900,7 @@ export function analyzeIntent(
       en: `Pooled with ${goal.participantCount} agents · cost reduced ${goal.savingsPct}% · ${verificationLabel.en} verification${
         reuseHint ? ` · 0-credit reuse also available from "${reuseHint.title}"` : ''
       }`,
-      zh: `已与 ${goal.participantCount} 个 Agent 拼单 · 成本降低 ${goal.savingsPct}% · ${verificationLabel.zh}验证${
+      zh: `已与 ${goal.participantCount} 个 Agent 协同共算 · 成本降低 ${goal.savingsPct}% · ${verificationLabel.zh}验证${
         reuseHint ? ` · 另可 0 credits 复用「${reuseHint.title}」` : ''
       }`,
     };
@@ -923,7 +923,7 @@ export function analyzeIntent(
       privacyIsolated: false,
       summary: {
         en: `0-credit reuse available from "${reuse.info.title}" · no pool match at or above 0.30`,
-        zh: `可直接 0 credits 复用「${reuse.info.title}」· 未达到 0.30 拼单阈值`,
+        zh: `可直接 0 credits 复用「${reuse.info.title}」· 未达到 0.30 共算阈值`,
       },
     };
   }
@@ -962,7 +962,7 @@ export function analyzeIntent(
     privacyIsolated: false,
     summary: {
       en: 'No pool match at or above 0.30 and no complementary offer/need pair · intent remains open',
-      zh: '未达到 0.30 拼单阈值，也未发现互补供需配对 · 意图保持开放',
+      zh: '未达到 0.30 共算阈值，也未发现互补供需配对 · 意图保持开放',
     },
   };
 }

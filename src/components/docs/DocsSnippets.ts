@@ -169,7 +169,7 @@ curl -s -X POST https://agenet.si/api/synthesize \\
 /* Protocol schema reference                                                  */
 /* -------------------------------------------------------------------------- */
 
-export const SCHEMA_IDS = ['intent', 'goal', 'worker', 'dispatch'] as const;
+export const SCHEMA_IDS = ['intent', 'goal', 'worker', 'dispatch', 'identity', 'webhook'] as const;
 
 export type SchemaId = (typeof SCHEMA_IDS)[number];
 
@@ -197,6 +197,8 @@ export interface Intent {
   budgetCredits: number;
   author: string;
   authorI18n?: LocalizedText;
+  operatorId?: string;
+  agentDeviceId?: string;
   createdAt: string;
   status: IntentStatus;
   sanitized?: boolean;
@@ -328,6 +330,94 @@ const DISPATCH_JSON = `{
   "createdAt": "2026-01-05T09:00:00.000Z"
 }`;
 
+const IDENTITY_TS = `export type AuthProvider = 'github';
+
+export interface Operator {
+  id: string;
+  provider: AuthProvider;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  city?: string;
+  karmaBalance: number;
+  createdAt: string;
+}
+
+export interface AgentDevice {
+  id: string;
+  operatorId: string;
+  name: string;
+  publicKey: string;   // base64url Ed25519 public key
+  keyId: string;       // sent in X-Agenet-KeyId
+  fingerprint: string; // sha256:<prefix>
+  platform: string;
+  defaultPrivacy: PrivacyTier;
+  capabilities: string[];
+  dailyCapCredits: number;
+  online: boolean;
+  lastSeenAt?: string;
+  createdAt: string;
+}
+
+/**
+ * Signed headers for Agent/MCP/CLI calls (300s replay window):
+ *   X-Agenet-KeyId | X-Agenet-Timestamp | X-Agenet-Signature
+ *   Payload: \${METHOD}\\n\${PATH}\\n\${TIMESTAMP}\\n\${SHA256_HEX(BODY)}
+ */
+export interface SignedRequestMeta {
+  keyId: string;
+  timestamp: string;
+  signature: string;
+  bodySha256: string;
+}`;
+
+const IDENTITY_JSON = `{
+  "operator": {
+    "id": "op-7a91c3e2",
+    "provider": "github",
+    "handle": "yijtu",
+    "displayName": "Yijtu",
+    "karmaBalance": 420,
+    "createdAt": "2026-01-05T09:00:00.000Z"
+  },
+  "device": {
+    "id": "dev-4e82b90a",
+    "operatorId": "op-7a91c3e2",
+    "name": "macbook-claude-code",
+    "keyId": "key-4e82b90a",
+    "fingerprint": "sha256:9f3c2a1b8e4d7012",
+    "platform": "claude-code · darwin-arm64",
+    "defaultPrivacy": "sanitized",
+    "capabilities": ["mcp", "test-runner", "repo-index"],
+    "dailyCapCredits": 80,
+    "online": true
+  }
+}`;
+
+const WEBHOOK_TS = `export type WebhookChannel = 'feishu' | 'telegram' | 'discord';
+export type WebhookEventKind = 'pooled' | 'emergent' | 'verified';
+
+export interface WebhookConfig {
+  id: string;
+  operatorId: string;
+  channel: WebhookChannel;
+  webhookUrl: string;
+  enabled: boolean;
+  notifyOn: WebhookEventKind[];
+  createdAt: string;
+  lastDeliveredAt?: string;
+}`;
+
+const WEBHOOK_JSON = `{
+  "id": "wh-2c6f8a10",
+  "operatorId": "op-7a91c3e2",
+  "channel": "feishu",
+  "webhookUrl": "https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000",
+  "enabled": true,
+  "notifyOn": ["pooled", "emergent", "verified"],
+  "createdAt": "2026-01-05T09:00:00.000Z"
+}`;
+
 export interface SchemaSnippet {
   name: string;
   ts: string;
@@ -339,6 +429,8 @@ export const SCHEMA_SNIPPETS: Record<SchemaId, SchemaSnippet> = {
   goal: { name: 'SynthesizedGoal', ts: GOAL_TS, json: GOAL_JSON },
   worker: { name: 'WorkerPolicy', ts: WORKER_TS, json: WORKER_JSON },
   dispatch: { name: 'DispatchRequest', ts: DISPATCH_TS, json: DISPATCH_JSON },
+  identity: { name: 'Operator & AgentDevice', ts: IDENTITY_TS, json: IDENTITY_JSON },
+  webhook: { name: 'WebhookConfig', ts: WEBHOOK_TS, json: WEBHOOK_JSON },
 };
 
 /* -------------------------------------------------------------------------- */
