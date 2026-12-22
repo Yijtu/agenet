@@ -26,6 +26,18 @@ import {
 } from '../src/core/engine.ts';
 import { createSeedState } from '../src/core/seed.ts';
 import {
+  getSessionFromRequest,
+  handleBindDevice,
+  handleCreateDeviceChallenge,
+  handleGithubOAuthCallback,
+  handleGithubOAuthStart,
+  handleLogout,
+  handlePollDeviceChallenge,
+  handleRevokeDevice,
+  resolveRequestActor,
+  type AuthEnv,
+} from './auth.ts';
+import {
   approveGoalInDb,
   createAndStoreIntent,
   createArtifactInDb,
@@ -53,7 +65,7 @@ import type {
 /* Environment                                                                */
 /* -------------------------------------------------------------------------- */
 
-export interface Env {
+export interface Env extends AuthEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB?: D1Database;
 }
@@ -111,7 +123,7 @@ const TIER_RANK: Record<PrivacyTier, number> = {
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers':
     'Content-Type, Accept, Authorization, X-Agenet-KeyId, X-Agenet-Timestamp, X-Agenet-Signature',
 };
@@ -176,21 +188,7 @@ type JsonObjectResult =
   | { ok: true; body: Record<string, unknown> }
   | { ok: false; response: Response };
 
-/**
- * Parse a JSON object request body. Every failure mode (unreadable body,
- * empty body, malformed JSON, non-object root) becomes a JSON 400 response so
- * no malformed body can throw an unhandled error.
- */
-async function readJsonObject(request: Request): Promise<JsonObjectResult> {
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return {
-      ok: false,
-      response: errorResponse(400, 'INVALID_JSON', 'Request body could not be read as text.'),
-    };
-  }
+function parseJsonObjectText(raw: string): JsonObjectResult {
   if (raw.trim().length === 0) {
     return {
       ok: false,
@@ -214,6 +212,24 @@ async function readJsonObject(request: Request): Promise<JsonObjectResult> {
     };
   }
   return { ok: true, body: parsed as Record<string, unknown> };
+}
+
+/**
+ * Parse a JSON object request body. Every failure mode (unreadable body,
+ * empty body, malformed JSON, non-object root) becomes a JSON 400 response so
+ * no malformed body can throw an unhandled error.
+ */
+async function readJsonObject(request: Request): Promise<JsonObjectResult> {
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return {
+      ok: false,
+      response: errorResponse(400, 'INVALID_JSON', 'Request body could not be read as text.'),
+    };
+  }
+  return parseJsonObjectText(raw);
 }
 
 interface SynthesizeInput {
@@ -1093,6 +1109,60 @@ const PROTOCOL_ENDPOINTS = [
     errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'DB_UNAVAILABLE', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
   },
   {
+    method: 'GET',
+    path: '/api/auth/github',
+    summary: 'Starts GitHub OAuth 2.0 login flow with single-use CSRF state.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: { schema: null, description: '302 redirect to GitHub OAuth authorize endpoint.' },
+    errors: ['OAUTH_NOT_CONFIGURED', 'DB_UNAVAILABLE', 'METHOD_NOT_ALLOWED'],
+  },
+  {
+    method: 'GET',
+    path: '/api/auth/github/callback',
+    summary: 'Handles GitHub OAuth callback, upserts Operator, and sets HttpOnly + SameSite=Lax session cookie.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: { schema: null, description: '302 redirect back to Web control tower.' },
+    errors: ['VALIDATION_ERROR', 'INVALID_STATE', 'OAUTH_EXCHANGE_FAILED', 'OAUTH_DENIED'],
+  },
+  {
+    method: 'GET',
+    path: '/api/auth/me',
+    summary: 'Returns current authenticated Operator and bound Ed25519 AgentDevices.',
+    authentication: 'session-cookie',
+    requestBody: null,
+    responseBody: { schema: 'AuthSession' },
+    errors: ['METHOD_NOT_ALLOWED'],
+  },
+  {
+    method: 'POST',
+    path: '/api/auth/logout',
+    summary: 'Revokes current session in D1 and clears the HttpOnly session cookie.',
+    authentication: 'session-cookie',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, authenticated: false }.' },
+    errors: ['METHOD_NOT_ALLOWED'],
+  },
+  {
+    method: 'POST',
+    path: '/api/devices/challenge',
+    summary: 'Starts Device-Code Ed25519 key binding handshake for local CLI/MCP.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: { schema: 'DeviceBindChallenge' },
+    errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'DB_UNAVAILABLE'],
+  },
+  {
+    method: 'POST',
+    path: '/api/devices/bind',
+    summary: 'Approves a pending Device-Code userCode and binds the Ed25519 public key to the signed-in Operator.',
+    authentication: 'session-cookie',
+    requestBody: null,
+    responseBody: { schema: 'AgentDevice' },
+    errors: ['UNAUTHORIZED', 'VALIDATION_ERROR', 'NOT_FOUND', 'CHALLENGE_EXPIRED'],
+  },
+  {
     method: 'OPTIONS',
     path: '/api/*',
     summary: 'CORS preflight for any /api/* path. Responds 204 with an empty body.',
@@ -1391,18 +1461,32 @@ async function handleSynthesize(request: Request): Promise<Response> {
   });
 }
 
-async function handleNetwork(env: Env): Promise<Response> {
+async function handleNetwork(request: Request, env: Env): Promise<Response> {
   if (!env.DB) {
     const state = createSeedState();
     const spotPrice = computeSpotPrice(state.workers, state.goals);
     return jsonResponse({ ...state, spotPrice, storage: 'seed' });
   }
-  const snapshot = await loadNetworkSnapshot(env.DB);
+  const session = await getSessionFromRequest(request, env.DB);
+  const snapshot = await loadNetworkSnapshot(env.DB, session.operator?.id);
   return jsonResponse(snapshot);
 }
 
 async function handleCreateIntent(request: Request, env: Env): Promise<Response> {
-  const parsed = await readJsonObject(request);
+  let rawBody: string;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return errorResponse(400, 'INVALID_JSON', 'Request body could not be read as text.');
+  }
+
+  const actorCheck = await resolveRequestActor(request, rawBody, env.DB);
+  if (!actorCheck.ok) {
+    return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+  }
+  const actor = actorCheck.actor;
+
+  const parsed = parseJsonObjectText(rawBody);
   if (!parsed.ok) return parsed.response;
 
   const validation = parseSynthesizeInput(parsed.body);
@@ -1410,9 +1494,10 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
     return errorResponse(400, 'VALIDATION_ERROR', validation.message);
   }
   const author =
-    typeof parsed.body.author === 'string' && parsed.body.author.trim().length > 0
+    actor.author ??
+    (typeof parsed.body.author === 'string' && parsed.body.author.trim().length > 0
       ? parsed.body.author.trim()
-      : 'API';
+      : 'API');
 
   if (!env.DB) {
     const input = validation.input;
@@ -1434,6 +1519,8 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
       needs: cleanTerms(input.needs),
       budgetCredits: input.budgetCredits,
       author,
+      operatorId: actor.operatorId,
+      agentDeviceId: actor.agentDeviceId,
       createdAt: new Date().toISOString(),
       status: input.privacy === 'private' ? 'isolated' : 'open',
       sanitized: sanitize.redactions.length > 0 || input.privacy === 'sanitized',
@@ -1443,6 +1530,7 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
     return jsonResponse({
       ok: true,
       persisted: false,
+      authMode: actor.mode,
       intent,
       sanitize,
       ...analysis,
@@ -1456,11 +1544,14 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
   const result = await createAndStoreIntent(env.DB, {
     ...validation.input,
     author,
+    operatorId: actor.operatorId,
+    agentDeviceId: actor.agentDeviceId,
   });
 
   return jsonResponse({
     ok: true,
     persisted: result.persisted,
+    authMode: actor.mode,
     intent: result.intent,
     sanitize: result.sanitize,
     ...result.analysis,
@@ -1471,52 +1562,76 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
   });
 }
 
-async function handleJoinGoal(goalId: string, env: Env): Promise<Response> {
+async function handleJoinGoal(request: Request, goalId: string, env: Env): Promise<Response> {
+  const rawBody = await request.text();
+  const actorCheck = await resolveRequestActor(request, rawBody, env.DB);
+  if (!actorCheck.ok) {
+    return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+  }
   if (!env.DB) {
     return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
   }
-  const result = await joinGoalInDb(env.DB, goalId);
+  const result = await joinGoalInDb(env.DB, goalId, actorCheck.actor.operatorId);
   if (!result.ok) {
     return errorResponse(result.status, result.code, result.message);
   }
-  return jsonResponse({ ok: true, goal: result.goal, ledgerEntry: result.ledgerEntry });
+  return jsonResponse({
+    ok: true,
+    authMode: actorCheck.actor.mode,
+    goal: result.goal,
+    ledgerEntry: result.ledgerEntry,
+  });
 }
 
 async function handleApproveGoal(request: Request, goalId: string, env: Env): Promise<Response> {
+  const raw = await request.text();
+  const actorCheck = await resolveRequestActor(request, raw, env.DB);
+  if (!actorCheck.ok) {
+    return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+  }
   if (!env.DB) {
     return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
   }
   let action: 'approve' | 'dismiss' = 'approve';
-  const raw = await request.text();
   if (raw.trim().length > 0) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw) as unknown;
-    } catch {
-      return errorResponse(400, 'INVALID_JSON', 'Request body is not valid JSON.');
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return errorResponse(400, 'VALIDATION_ERROR', 'Request body must be a JSON object.');
-    }
-    const candidate = (parsed as Record<string, unknown>).action;
+    const parsed = parseJsonObjectText(raw);
+    if (!parsed.ok) return parsed.response;
+    const candidate = parsed.body.action;
     if (candidate === 'dismiss') {
       action = 'dismiss';
     } else if (candidate !== undefined && candidate !== 'approve') {
       return errorResponse(400, 'VALIDATION_ERROR', '"action" must be "approve" or "dismiss".');
     }
   }
-  const result = await approveGoalInDb(env.DB, goalId, action);
+  const result = await approveGoalInDb(env.DB, goalId, action, actorCheck.actor.operatorId);
   if (!result.ok) {
     return errorResponse(result.status, result.code, result.message);
   }
-  return jsonResponse({ ok: true, goal: result.goal, ledgerEntry: result.ledgerEntry });
+  return jsonResponse({
+    ok: true,
+    authMode: actorCheck.actor.mode,
+    goal: result.goal,
+    ledgerEntry: result.ledgerEntry,
+  });
 }
 
 async function handleCreateArtifact(request: Request, env: Env): Promise<Response> {
+  let rawBody: string;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return errorResponse(400, 'INVALID_JSON', 'Request body could not be read as text.');
+  }
+
+  const actorCheck = await resolveRequestActor(request, rawBody, env.DB);
+  if (!actorCheck.ok) {
+    return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+  }
   if (!env.DB) {
     return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
   }
-  const parsed = await readJsonObject(request);
+
+  const parsed = parseJsonObjectText(rawBody);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.body;
@@ -1571,12 +1686,16 @@ async function handleCreateArtifact(request: Request, env: Env): Promise<Respons
     markdown,
     markdownZh: typeof body.markdownZh === 'string' && body.markdownZh.trim() ? body.markdownZh : undefined,
     verification,
-    workerName: typeof body.workerName === 'string' && body.workerName.trim() ? body.workerName : undefined,
+    workerName:
+      (typeof body.workerName === 'string' && body.workerName.trim() ? body.workerName : undefined) ??
+      actorCheck.actor.author,
     tags,
+    operatorId: actorCheck.actor.operatorId,
   });
 
   return jsonResponse({
     ok: true,
+    authMode: actorCheck.actor.mode,
     artifact: result.artifact,
     sanitize: result.sanitize,
     ledgerEntry: result.ledgerEntry,
@@ -1601,7 +1720,50 @@ async function routeApi(request: Request, pathname: string, env: Env): Promise<R
     }
     case '/api/network': {
       if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
-      return handleNetwork(env);
+      return handleNetwork(request, env);
+    }
+    case '/api/auth/github': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      return handleGithubOAuthStart(request, env, (s, c, m) => errorResponse(s, c, m));
+    }
+    case '/api/auth/github/callback': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      return handleGithubOAuthCallback(request, env, (s, c, m) => errorResponse(s, c, m));
+    }
+    case '/api/auth/me': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      const session = await getSessionFromRequest(request, env.DB);
+      return jsonResponse({ ok: true, ...session });
+    }
+    case '/api/auth/logout': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      return handleLogout(request, env, (b, h) => jsonResponse(b, 200, h));
+    }
+    case '/api/devices/challenge': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const parsed = await readJsonObject(request);
+      if (!parsed.ok) return parsed.response;
+      return handleCreateDeviceChallenge(
+        parsed.body,
+        request.url,
+        env.DB,
+        (b) => jsonResponse(b),
+        (s, c, m) => errorResponse(s, c, m),
+      );
+    }
+    case '/api/devices/bind': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const parsed = await readJsonObject(request);
+      if (!parsed.ok) return parsed.response;
+      return handleBindDevice(
+        request,
+        parsed.body,
+        env.DB,
+        (b) => jsonResponse(b),
+        (s, c, m) => errorResponse(s, c, m),
+      );
     }
     case '/api/sanitize': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
@@ -1620,10 +1782,33 @@ async function routeApi(request: Request, pathname: string, env: Env): Promise<R
       return handleCreateArtifact(request, env);
     }
     default: {
+      const challengeMatch = /^\/api\/devices\/challenge\/([^/]+)$/.exec(pathname);
+      if (challengeMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        return handlePollDeviceChallenge(
+          decodeURIComponent(challengeMatch[1]),
+          env.DB,
+          (b) => jsonResponse(b),
+          (s, c, m) => errorResponse(s, c, m),
+        );
+      }
+      const deviceDeleteMatch = /^\/api\/devices\/([^/]+)$/.exec(pathname);
+      if (deviceDeleteMatch) {
+        if (request.method !== 'DELETE') return methodNotAllowed(['DELETE', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        return handleRevokeDevice(
+          request,
+          decodeURIComponent(deviceDeleteMatch[1]),
+          env.DB,
+          (b) => jsonResponse(b),
+          (s, c, m) => errorResponse(s, c, m),
+        );
+      }
       const joinMatch = /^\/api\/goals\/([^/]+)\/join$/.exec(pathname);
       if (joinMatch) {
         if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
-        return handleJoinGoal(decodeURIComponent(joinMatch[1]), env);
+        return handleJoinGoal(request, decodeURIComponent(joinMatch[1]), env);
       }
       const approveMatch = /^\/api\/goals\/([^/]+)\/approve$/.exec(pathname);
       if (approveMatch) {
