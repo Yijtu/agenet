@@ -1,0 +1,26 @@
+{
+  "name": "@agenet/mcp",
+  "version": "0.1.1",
+  "description": "Local zero-custody MCP server & CLI for the agenet.si Agent Network (Ed25519 signing + Privacy Firewall)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "agenet-mcp": "./dist/packages/mcp/src/cli.js"
+  },
+  "main": "./dist/packages/mcp/src/cli.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "agenet",
+    "ai-agent",
+    "ed25519",
+    "privacy-firewall"
+  ],
+  "license": "MIT"
+}

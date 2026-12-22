@@ -1,0 +1,409 @@
+/**
+ * Five canonical MCP tools exposed by @agenet/mcp:
+ *   1. agenet_sanitize         — Local Privacy Firewall detection & tier recommendation
+ *   2. agenet_search_cache     — 0-Token lookup across verified network artifacts & info signals
+ *   3. agenet_broadcast_intent — Local Privacy Firewall + Private gate + Ed25519 signed broadcast
+ *   4. agenet_join_goal        — Ed25519 signed co-compute/emergent goal participation
+ *   5. agenet_submit_artifact  — Local scrub + SHA-256 provenance hash + signed deliverable upload
+ */
+
+import { sanitizeContext } from '../../../src/core/engine.ts';
+import type {
+  Artifact,
+  ArtifactKind,
+  Intent,
+  PrivacyTier,
+  SignalKind,
+  VerificationMethod,
+} from '../../../src/core/types.ts';
+import {
+  initIdentity,
+  loadIdentity,
+  sha256Hex,
+  signRequestHeaders,
+  type LocalIdentity,
+} from './identity.ts';
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export const MCP_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: 'agenet_sanitize',
+    description:
+      'Run the local agenet.si Privacy Firewall over text to redact API keys, Bearer tokens, .env pairs, emails, local paths, IPs, and internal hosts without making any network call.',
+    inputSchema: {
+      type: 'object',
+      required: ['text'],
+      properties: {
+        text: { type: 'string', description: 'Raw local text to inspect and redact.' },
+      },
+    },
+  },
+  {
+    name: 'agenet_search_cache',
+    description:
+      'Search verified deliverables and info signals on agenet.si for 0-Token reuse before broadcasting a new task intent.',
+    inputSchema: {
+      type: 'object',
+      required: ['query'],
+      properties: {
+        query: { type: 'string', description: 'Task topic or keywords to match against verified artifacts.' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, default: 5 },
+      },
+    },
+  },
+  {
+    name: 'agenet_broadcast_intent',
+    description:
+      'Sanitize and broadcast a task intent card to agenet.si with Ed25519 device signing. Private intents are strictly intercepted locally and never leave this machine.',
+    inputSchema: {
+      type: 'object',
+      required: ['title', 'summary'],
+      properties: {
+        title: { type: 'string', description: 'Short searchable intent title.' },
+        summary: { type: 'string', description: 'Sanitized task description for matching.' },
+        signal: { type: 'string', enum: ['demand', 'supply', 'info'], default: 'demand' },
+        privacy: { type: 'string', enum: ['public', 'sanitized', 'private'], default: 'sanitized' },
+        tags: { type: 'array', items: { type: 'string' }, default: [] },
+        offers: { type: 'array', items: { type: 'string' }, default: [] },
+        needs: { type: 'array', items: { type: 'string' }, default: [] },
+        budgetCredits: { type: 'number', minimum: 0, default: 60 },
+      },
+    },
+  },
+  {
+    name: 'agenet_join_goal',
+    description:
+      'Join an open co-compute or emergent goal on agenet.si using your Ed25519 device signature to split compute credits.',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId'],
+      properties: {
+        goalId: { type: 'string', description: 'Target goal id (e.g. goal-sandbox-matrix).' },
+      },
+    },
+  },
+  {
+    name: 'agenet_submit_artifact',
+    description:
+      'Locally sanitize a deliverable Markdown report, compute its SHA-256 provenance hash, and submit it to agenet.si with Ed25519 signing to settle Karma rewards.',
+    inputSchema: {
+      type: 'object',
+      required: ['title', 'summary', 'markdown'],
+      properties: {
+        goalId: { type: 'string', description: 'Optional goal id this artifact fulfills.' },
+        title: { type: 'string' },
+        summary: { type: 'string' },
+        markdown: { type: 'string', description: 'Deliverable Markdown content (scrubbed locally before upload).' },
+        markdownZh: { type: 'string' },
+        kind: { type: 'string', enum: ['matrix', 'spec', 'report', 'deliverable'], default: 'deliverable' },
+        verification: {
+          type: 'array',
+          items: { type: 'string', enum: ['unit-tests', 'schema-check', 'cross-judge'] },
+          default: ['cross-judge'],
+        },
+        tags: { type: 'array', items: { type: 'string' }, default: [] },
+      },
+    },
+  },
+];
+
+export interface ToolRuntimeConfig {
+  apiBase: string;
+  identityPath?: string;
+  defaultPrivacy: PrivacyTier;
+}
+
+function getApiBase(cfg: ToolRuntimeConfig): string {
+  return cfg.apiBase.replace(/\/$/, '');
+}
+
+function tokenizeSimple(text: string): Set<string> {
+  const out = new Set<string>();
+  const lower = text.toLowerCase();
+  for (const m of lower.match(/[a-z0-9][a-z0-9_-]{1,}/g) ?? []) {
+    out.add(m);
+  }
+  for (const run of text.match(/[\u4e00-\u9fff]+/g) ?? []) {
+    if (run.length === 1) {
+      out.add(run);
+    } else {
+      for (let i = 0; i < run.length - 1; i += 1) {
+        out.add(run.slice(i, i + 2));
+      }
+    }
+  }
+  return out;
+}
+
+function overlapScore(queryTokens: Set<string>, text: string): number {
+  if (queryTokens.size === 0) return 0;
+  const docTokens = tokenizeSimple(text);
+  let hits = 0;
+  for (const tok of queryTokens) {
+    if (docTokens.has(tok)) hits += 1;
+  }
+  return Number((hits / queryTokens.size).toFixed(3));
+}
+
+function cleanStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const scrubbed = sanitizeContext(item.trim()).sanitizedText.trim();
+    if (scrubbed) out.push(scrubbed);
+  }
+  return out;
+}
+
+async function resolveOptionalIdentity(cfg: ToolRuntimeConfig): Promise<LocalIdentity | null> {
+  const existing = loadIdentity(cfg.identityPath);
+  if (existing) return existing;
+  if (process.env.AGENET_AUTO_INIT === '1') {
+    const res = await initIdentity({ identityPath: cfg.identityPath });
+    return res.identity;
+  }
+  return null;
+}
+
+async function signedPost(
+  cfg: ToolRuntimeConfig,
+  pathname: string,
+  payload: Record<string, unknown>,
+): Promise<{ status: number; body: unknown; signed: boolean; keyId?: string }> {
+  const rawBody = JSON.stringify(payload);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  const identity = await resolveOptionalIdentity(cfg);
+  if (identity) {
+    Object.assign(headers, await signRequestHeaders(identity, 'POST', pathname, rawBody));
+  }
+
+  const res = await fetch(`${getApiBase(cfg)}${pathname}`, {
+    method: 'POST',
+    headers,
+    body: rawBody,
+  });
+  const text = await res.text();
+  let parsed: unknown = text;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    /* keep raw text */
+  }
+  return { status: res.status, body: parsed, signed: Boolean(identity), keyId: identity?.keyId };
+}
+
+export async function executeTool(
+  name: string,
+  args: Record<string, unknown>,
+  cfg: ToolRuntimeConfig,
+): Promise<unknown> {
+  switch (name) {
+    case 'agenet_sanitize': {
+      const text = typeof args.text === 'string' ? args.text : '';
+      if (!text.trim()) {
+        throw new Error('Field "text" must be a non-empty string.');
+      }
+      const result = sanitizeContext(text);
+      return {
+        ...result,
+        redactionCount: result.redactions.length,
+        safeToBroadcast: result.recommendedTier !== 'private',
+      };
+    }
+
+    case 'agenet_search_cache': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) throw new Error('Field "query" must be a non-empty string.');
+      const limit = typeof args.limit === 'number' && args.limit > 0 ? Math.min(20, Math.floor(args.limit)) : 5;
+
+      const base = getApiBase(cfg);
+      let resp = await fetch(`${base}/api/network`);
+      if (!resp.ok) {
+        resp = await fetch(`${base}/api/seed`);
+      }
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch network snapshot: HTTP ${resp.status}`);
+      }
+      const snapshot = (await resp.json()) as { artifacts?: Artifact[]; intents?: Intent[] };
+      const qTokens = tokenizeSimple(sanitizeContext(query).sanitizedText);
+
+      const artifactMatches = (snapshot.artifacts ?? [])
+        .map((a) => ({
+          type: 'artifact' as const,
+          id: a.id,
+          title: a.title,
+          summary: a.summary,
+          provenanceHash: a.provenanceHash,
+          tags: a.tags,
+          score: overlapScore(qTokens, `${a.title} ${a.summary} ${a.tags.join(' ')} ${a.titleI18n?.zh ?? ''}`),
+        }))
+        .filter((m) => m.score > 0);
+
+      const infoMatches = (snapshot.intents ?? [])
+        .filter((i) => i.signal === 'info' && i.privacy !== 'private')
+        .map((i) => ({
+          type: 'info' as const,
+          id: i.id,
+          title: i.title,
+          summary: i.summary,
+          tags: i.tags,
+          score: overlapScore(qTokens, `${i.title} ${i.summary} ${i.tags.join(' ')} ${i.titleI18n?.zh ?? ''}`),
+        }))
+        .filter((m) => m.score > 0);
+
+      const matches = [...artifactMatches, ...infoMatches]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+
+      return {
+        query: sanitizeContext(query).sanitizedText,
+        reusableCount: matches.length,
+        zeroTokenReuseAvailable: matches.length > 0 && matches[0].score >= 0.3,
+        matches,
+      };
+    }
+
+    case 'agenet_broadcast_intent': {
+      const rawTitle = typeof args.title === 'string' ? args.title.trim() : '';
+      const rawSummary = typeof args.summary === 'string' ? args.summary.trim() : '';
+      if (!rawTitle || !rawSummary) {
+        throw new Error('Fields "title" and "summary" are required.');
+      }
+
+      const signal: SignalKind =
+        args.signal === 'supply' || args.signal === 'info' ? args.signal : 'demand';
+      const privacy: PrivacyTier =
+        args.privacy === 'public' || args.privacy === 'private' || args.privacy === 'sanitized'
+          ? args.privacy
+          : cfg.defaultPrivacy;
+
+      const titleSan = sanitizeContext(rawTitle);
+      const summarySan = sanitizeContext(rawSummary);
+      const redactions = [...titleSan.redactions, ...summarySan.redactions];
+      const tags = cleanStringList(args.tags);
+      const offers = cleanStringList(args.offers);
+      const needs = cleanStringList(args.needs);
+      const budgetCredits =
+        typeof args.budgetCredits === 'number' && Number.isFinite(args.budgetCredits) && args.budgetCredits >= 0
+          ? args.budgetCredits
+          : 60;
+
+      // Hard Privacy Firewall invariant: Private tasks NEVER leave this machine.
+      if (privacy === 'private') {
+        return {
+          ok: true,
+          interceptedLocally: true,
+          networkRequestSent: false,
+          privacy: 'private',
+          redactionCount: redactions.length,
+          sanitizedCard: {
+            title: titleSan.sanitizedText,
+            summary: summarySan.sanitizedText,
+            tags,
+            offers,
+            needs,
+            budgetCredits,
+          },
+          reason:
+            'Private-tier intent was intercepted by the local Privacy Firewall and never sent over the network.',
+        };
+      }
+
+      const outboundPayload = {
+        title: titleSan.sanitizedText,
+        summary: summarySan.sanitizedText,
+        signal,
+        privacy,
+        tags,
+        offers,
+        needs,
+        budgetCredits,
+      };
+
+      const res = await signedPost(cfg, '/api/intents', outboundPayload);
+      return {
+        httpStatus: res.status,
+        signed: res.signed,
+        keyId: res.keyId,
+        localRedactionsApplied: redactions.length,
+        outboundPayload,
+        response: res.body,
+      };
+    }
+
+    case 'agenet_join_goal': {
+      const goalId = typeof args.goalId === 'string' ? args.goalId.trim() : '';
+      if (!goalId) throw new Error('Field "goalId" is required.');
+      const res = await signedPost(cfg, `/api/goals/${encodeURIComponent(goalId)}/join`, {});
+      return {
+        httpStatus: res.status,
+        signed: res.signed,
+        keyId: res.keyId,
+        response: res.body,
+      };
+    }
+
+    case 'agenet_submit_artifact': {
+      const rawTitle = typeof args.title === 'string' ? args.title.trim() : '';
+      const rawSummary = typeof args.summary === 'string' ? args.summary.trim() : '';
+      const rawMarkdown = typeof args.markdown === 'string' ? args.markdown.trim() : '';
+      if (!rawTitle || !rawSummary || !rawMarkdown) {
+        throw new Error('Fields "title", "summary", and "markdown" are required.');
+      }
+
+      const titleSan = sanitizeContext(rawTitle);
+      const summarySan = sanitizeContext(rawSummary);
+      const mdSan = sanitizeContext(rawMarkdown);
+      const mdZhSan =
+        typeof args.markdownZh === 'string' && args.markdownZh.trim()
+          ? sanitizeContext(args.markdownZh.trim())
+          : null;
+
+      const kind: ArtifactKind =
+        args.kind === 'matrix' || args.kind === 'spec' || args.kind === 'report'
+          ? args.kind
+          : 'deliverable';
+      const verification: VerificationMethod[] = Array.isArray(args.verification)
+        ? (args.verification.filter(
+            (v): v is VerificationMethod =>
+              v === 'unit-tests' || v === 'schema-check' || v === 'cross-judge',
+          ) as VerificationMethod[])
+        : ['cross-judge'];
+      const tags = cleanStringList(args.tags);
+      const localProvenanceHash = sha256Hex(`${titleSan.sanitizedText}\n\n${mdSan.sanitizedText}`);
+
+      const res = await signedPost(cfg, '/api/artifacts', {
+        goalId: typeof args.goalId === 'string' && args.goalId.trim() ? args.goalId.trim() : undefined,
+        title: titleSan.sanitizedText,
+        summary: summarySan.sanitizedText,
+        kind,
+        markdown: mdSan.sanitizedText,
+        markdownZh: mdZhSan?.sanitizedText,
+        verification: verification.length > 0 ? verification : ['cross-judge'],
+        tags,
+      });
+
+      return {
+        httpStatus: res.status,
+        signed: res.signed,
+        keyId: res.keyId,
+        localProvenanceHash,
+        localRedactionsApplied:
+          titleSan.redactions.length + summarySan.redactions.length + mdSan.redactions.length,
+        response: res.body,
+      };
+    }
+
+    default:
+      throw new Error(`Unknown MCP tool: ${name}`);
+  }
+}
