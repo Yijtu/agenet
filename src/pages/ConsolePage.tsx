@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import ConsoleAgentControls from '../components/console/ConsoleAgentControls.tsx';
+import ConsoleBoundDevices from '../components/console/ConsoleBoundDevices.tsx';
 import { CONSOLE_COPY, fillTemplate, type ConsoleCopy } from '../components/console/ConsoleCopy.ts';
 import ConsoleImPreview from '../components/console/ConsoleImPreview.tsx';
 import ConsoleInbox from '../components/console/ConsoleInbox.tsx';
@@ -196,6 +197,9 @@ export default function ConsolePage() {
           onDismiss={handleDismiss}
         />
       </div>
+
+      {/* Bound Local Agent Devices (Ed25519) */}
+      <ConsoleBoundDevices />
 
       {/* Middle: 1U Hardware Node Rack */}
       <ConsoleAgentControls />

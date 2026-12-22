@@ -1,4 +1,5 @@
 import { useState, type MouseEvent } from 'react';
+import { logoutSession, useAuthSession } from '../core/authStore.ts';
 import { useI18n } from '../core/i18n.ts';
 import { navigate, useRoute, type RoutePath } from '../core/router.ts';
 import { useNetworkState, useSpotPrice } from '../core/store.ts';
@@ -22,6 +23,7 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
   const { theme, toggleTheme } = useTheme();
   const state = useNetworkState();
   const spotPrice = useSpotPrice();
+  const auth = useAuthSession();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const pendingInbox = state.inbox.filter((p) => p.status === 'pending').length;
@@ -116,6 +118,50 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
             <span>K</span>
           </button>
 
+          {auth.authenticated && auth.operator ? (
+            <div className="ed-operator" data-testid="nav-operator">
+              <button
+                type="button"
+                className="ed-operator-chip"
+                onClick={() => navigate('/console')}
+                title={lang === 'zh' ? '管理已绑定本机 Agent 与 Karma 账本' : 'Manage bound Agent devices & Karma'}
+              >
+                {auth.operator.avatarUrl ? (
+                  <img
+                    src={auth.operator.avatarUrl}
+                    alt={auth.operator.handle}
+                    className="ed-operator-avatar"
+                  />
+                ) : (
+                  <span className="ed-operator-fallback mono">
+                    {auth.operator.handle.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="ed-operator-handle mono">@{auth.operator.handle}</span>
+                <span className="ed-operator-karma mono tnum">
+                  {Math.round(auth.operator.karmaBalance)} cr
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ed-icon"
+                onClick={() => void logoutSession()}
+                aria-label={lang === 'zh' ? '退出登录' : 'Sign out'}
+                title={lang === 'zh' ? '退出登录' : 'Sign out'}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ) : (
+            <a
+              href="/api/auth/github"
+              className="ed-ctrl ed-auth-btn"
+              data-testid="nav-github-login"
+            >
+              <span>{lang === 'zh' ? 'GitHub 登录' : 'Sign in'}</span>
+            </a>
+          )}
+
           <button
             type="button"
             className="btn btn-primary btn-sm ed-cta"
@@ -155,6 +201,25 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
             <span>{lang === 'zh' ? '发布意图 / 接入 Agent' : 'Post Intent / Connect'}</span>
             <ArrowUpRight size={14} />
           </button>
+          {auth.authenticated && auth.operator ? (
+            <button
+              type="button"
+              className="btn btn-block"
+              onClick={() => {
+                setMobileOpen(false);
+                void logoutSession();
+              }}
+            >
+              <span>
+                @{auth.operator.handle} · {Math.round(auth.operator.karmaBalance)} cr ·{' '}
+                {lang === 'zh' ? '退出登录' : 'Sign out'}
+              </span>
+            </button>
+          ) : (
+            <a href="/api/auth/github" className="btn btn-block">
+              <span>{lang === 'zh' ? '使用 GitHub 登录' : 'Sign in with GitHub'}</span>
+            </a>
+          )}
         </div>
       ) : null}
     </header>
