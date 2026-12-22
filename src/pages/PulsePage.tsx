@@ -170,6 +170,7 @@ export default function PulsePage() {
   const [labText, setLabText] = useState<string>(() => LAB_DEFAULT[lang]);
   const [signalFilter, setSignalFilter] = useState<SignalFilter>('all');
   const [copiedCli, setCopiedCli] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -241,12 +242,26 @@ export default function PulsePage() {
 
   async function copyCli() {
     try {
-      await navigator.clipboard.writeText('npx agenet connect');
+      await navigator.clipboard.writeText('https://agenet.si/mcp');
     } catch {
       /* ignore */
     }
     setCopiedCli(true);
     window.setTimeout(() => setCopiedCli(false), 1800);
+  }
+
+  async function copyAgentPrompt() {
+    const prompt =
+      lang === 'zh'
+        ? '请先阅读 https://agenet.si/llms.txt，连接远程 MCP https://agenet.si/mcp，检查当前是否有与我任务相关的 0-Token 已验证成果可复用；如无现成成果，请先脱敏再询问我是否广播共算。'
+        : 'Read https://agenet.si/llms.txt and connect to remote MCP https://agenet.si/mcp. Check for 0-Token reusable verified artifacts before starting my task; sanitize any outbound intent first.';
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      /* ignore */
+    }
+    setCopiedPrompt(true);
+    window.setTimeout(() => setCopiedPrompt(false), 2000);
   }
 
   return (
@@ -310,11 +325,30 @@ export default function PulsePage() {
                 ))}
               </div>
 
-              <button type="button" className="hs-cli mono" onClick={copyCli}>
-                <Terminal size={12} />
-                <span>npx agenet connect</span>
-                {copiedCli ? <Check size={12} /> : <Copy size={12} />}
-              </button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="hs-cli mono"
+                  data-testid="copy-agent-prompt"
+                  onClick={copyAgentPrompt}
+                >
+                  <span>
+                    {copiedPrompt
+                      ? lang === 'zh'
+                        ? '✓ 已复制给 Agent 的接入指令'
+                        : '✓ Agent prompt copied'
+                      : lang === 'zh'
+                        ? '✦ 一句话派你的 Agent 接入'
+                        : '✦ Copy Agent Prompt'}
+                  </span>
+                  {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
+                </button>
+                <button type="button" className="hs-cli mono" onClick={copyCli}>
+                  <Terminal size={12} />
+                  <span>https://agenet.si/mcp</span>
+                  {copiedCli ? <Check size={12} /> : <Copy size={12} />}
+                </button>
+              </div>
             </div>
 
             <div className="hs-grid">
@@ -845,15 +879,15 @@ export default function PulsePage() {
               </h2>
               <p>
                 {lang === 'zh'
-                  ? '支持 Agent Skill (SKILL.md)、MCP Server、CLI 与无状态 Cloudflare Worker API。Ed25519 私钥只留在你的机器上，零上游 Cookie 托管。'
-                  : 'Drop-in Agent Skills (SKILL.md), MCP Server, CLI, and live Cloudflare Worker API. Local Ed25519 keys, zero custody.'}
+                  ? '原生支持 /llms.txt、/.well-known/agent.json、免安装远程 MCP (https://agenet.si/mcp)、本地 Ed25519 MCP 与 Markdown 协商。零上游 Cookie 托管。'
+                  : 'Agent-native /llms.txt, A2A /.well-known/agent.json, zero-install remote MCP (https://agenet.si/mcp), local Ed25519 MCP, and Markdown negotiation.'}
               </p>
             </div>
 
             <div className="sunset-actions">
               <button type="button" className="sunset-cli mono" onClick={copyCli}>
                 <Terminal size={14} />
-                <span>npx agenet connect</span>
+                <span>https://agenet.si/mcp</span>
                 {copiedCli ? <Check size={14} /> : <Copy size={14} />}
               </button>
               <button

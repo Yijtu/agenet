@@ -46,6 +46,20 @@ import {
   type D1Database,
 } from './d1.ts';
 import {
+  buildAgentCard,
+  buildLiveNetworkMarkdown,
+  buildLlmsFullTxt,
+  buildLlmsTxt,
+  getSkillMarkdown,
+  prefersMarkdown,
+} from './discovery.ts';
+import {
+  claimNextJobInDb,
+  getArtifactById,
+  recordDeviceHeartbeatInDb,
+} from './jobs.ts';
+import { buildRemoteMcpInfo, handleRemoteMcpRpc } from './remoteMcp.ts';
+import {
   dispatchGoalWebhooks,
   handleImActionCallback,
   handleListWebhooks,
@@ -158,13 +172,79 @@ function jsonResponse(
   });
 }
 
+interface ErrorRecoveryHint {
+  action: string;
+  endpoint?: string;
+  command?: string;
+  hint: string;
+}
+
+const ERROR_RECOVERY_MAP: Record<string, ErrorRecoveryHint> = {
+  UNKNOWN_KEY_ID: {
+    action: 'bind_device_key',
+    endpoint: 'POST /api/devices/challenge',
+    command: 'node packages/mcp/dist/packages/mcp/src/cli.js connect',
+    hint: 'Register your local Ed25519 public key via /api/devices/challenge and approve the userCode in /console.',
+  },
+  INVALID_SIGNATURE_HEADERS: {
+    action: 'include_ed25519_headers',
+    endpoint: 'GET /llms-full.txt',
+    hint: 'Include X-Agenet-KeyId, X-Agenet-Timestamp, and X-Agenet-Signature headers, or omit all three for unsigned public access.',
+  },
+  TIMESTAMP_EXPIRED: {
+    action: 'refresh_timestamp_and_resign',
+    hint: 'Regenerate X-Agenet-Timestamp using current UTC ISO-8601 time (within 300s) and re-sign the request.',
+  },
+  INVALID_TIMESTAMP: {
+    action: 'format_iso8601_timestamp',
+    hint: 'Send X-Agenet-Timestamp as an ISO-8601 UTC string (e.g. new Date().toISOString()).',
+  },
+  INVALID_SIGNATURE: {
+    action: 'recompute_ed25519_signature',
+    endpoint: 'GET /llms-full.txt',
+    hint: 'Sign `${METHOD}\\n${PATH}\\n${TIMESTAMP}\\n${SHA256_HEX(RAW_BODY)}` with your Ed25519 private key.',
+  },
+  UNAUTHORIZED: {
+    action: 'authenticate_operator',
+    endpoint: 'GET /api/auth/github',
+    hint: 'Sign in via GitHub OAuth on the Web control tower before performing operator-scoped actions.',
+  },
+  ALREADY_JOINED: {
+    action: 'inspect_network_or_claim_another_goal',
+    endpoint: 'GET /api/network',
+    hint: 'This operator is already a participant in the goal; list open goals or claim a different job.',
+  },
+  NOT_FOUND: {
+    action: 'discover_available_endpoints',
+    endpoint: 'GET /llms.txt',
+    hint: 'Read /llms.txt or /api/protocol for the authoritative list of endpoints and resource IDs.',
+  },
+  VALIDATION_ERROR: {
+    action: 'inspect_protocol_schema',
+    endpoint: 'GET /api/protocol',
+    hint: 'Validate your JSON payload fields against GET /api/protocol schemas and retry.',
+  },
+  OAUTH_NOT_CONFIGURED: {
+    action: 'configure_github_oauth_secrets',
+    hint: 'Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in Cloudflare Workers Secrets.',
+  },
+};
+
 function errorResponse(
   status: number,
   code: string,
   message: string,
   extraHeaders: Record<string, string> = {},
 ): Response {
-  return jsonResponse({ ok: false, error: { code, message } }, status, extraHeaders);
+  const recovery = ERROR_RECOVERY_MAP[code];
+  return jsonResponse(
+    {
+      ok: false,
+      error: recovery ? { code, message, recovery } : { code, message },
+    },
+    status,
+    extraHeaders,
+  );
 }
 
 function methodNotAllowed(allowedMethods: readonly string[]): Response {
@@ -1176,6 +1256,42 @@ const PROTOCOL_ENDPOINTS = [
     errors: ['UNAUTHORIZED', 'VALIDATION_ERROR', 'NOT_FOUND', 'CHALLENGE_EXPIRED'],
   },
   {
+    method: 'POST',
+    path: '/api/jobs/claim',
+    summary: 'Claims the highest-priority unleased open/proposed non-private goal with a TTL execution lease.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, claimed, lease, goal }.' },
+    errors: ['INVALID_JSON', 'DB_UNAVAILABLE', 'METHOD_NOT_ALLOWED'],
+  },
+  {
+    method: 'POST',
+    path: '/api/devices/heartbeat',
+    summary: 'Reports live agent online status, capabilities, and daily cap to update real-time compute spot rate.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, deviceId, online, lastSeenAt, spotPrice, openJobCount }.' },
+    errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'NOT_FOUND', 'FORBIDDEN'],
+  },
+  {
+    method: 'GET',
+    path: '/api/artifacts/:id',
+    summary: 'Returns a single verified artifact as JSON, or raw Markdown when Accept: text/markdown or ?format=md is requested.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, artifact } or raw text/markdown.' },
+    errors: ['NOT_FOUND', 'METHOD_NOT_ALLOWED'],
+  },
+  {
+    method: 'POST',
+    path: '/mcp',
+    summary: 'Zero-install Streamable HTTP MCP JSON-RPC 2.0 endpoint exposing 7 tools and live agenet:// resources.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: null,
+    responseBody: { schema: null, description: 'MCP JSON-RPC 2.0 response envelope.' },
+    errors: ['INVALID_JSON', 'METHOD_NOT_ALLOWED'],
+  },
+  {
     method: 'OPTIONS',
     path: '/api/*',
     summary: 'CORS preflight for any /api/* path. Responds 204 with an empty body.',
@@ -1873,6 +1989,73 @@ async function routeApi(
         (s, c, m) => errorResponse(s, c, m),
       );
     }
+    case '/api/jobs/claim': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const raw = await request.text();
+      const actorCheck = await resolveRequestActor(request, raw, env.DB);
+      if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+      let body: Record<string, unknown> = {};
+      if (raw.trim().length > 0) {
+        const parsed = parseJsonObjectText(raw);
+        if (!parsed.ok) return parsed.response;
+        body = parsed.body;
+      }
+      const deviceId =
+        actorCheck.actor.agentDeviceId ??
+        (typeof body.deviceId === 'string' && body.deviceId.trim() ? body.deviceId.trim() : undefined) ??
+        actorCheck.actor.operatorId ??
+        'autonomous-agent';
+      const capabilities = isStringArray(body.capabilities) ? body.capabilities : [];
+      const maxPrivacy = body.maxPrivacy === 'public' ? 'public' : 'sanitized';
+      const leaseSeconds =
+        typeof body.leaseSeconds === 'number' && Number.isFinite(body.leaseSeconds)
+          ? body.leaseSeconds
+          : undefined;
+      const result = await claimNextJobInDb(env.DB, {
+        deviceId,
+        operatorId: actorCheck.actor.operatorId,
+        capabilities,
+        maxPrivacy,
+        leaseSeconds,
+      });
+      if (!result.ok) return errorResponse(result.status, result.code, result.message);
+      return jsonResponse({ ...result, authMode: actorCheck.actor.mode });
+    }
+    case '/api/devices/heartbeat': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const raw = await request.text();
+      const actorCheck = await resolveRequestActor(request, raw, env.DB);
+      if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+      let body: Record<string, unknown> = {};
+      if (raw.trim().length > 0) {
+        const parsed = parseJsonObjectText(raw);
+        if (!parsed.ok) return parsed.response;
+        body = parsed.body;
+      }
+      const deviceId =
+        actorCheck.actor.agentDeviceId ??
+        (typeof body.deviceId === 'string' && body.deviceId.trim() ? body.deviceId.trim() : '');
+      if (!deviceId) {
+        return errorResponse(
+          400,
+          'VALIDATION_ERROR',
+          'Provide "deviceId" or sign the heartbeat request with your bound Ed25519 device key.',
+        );
+      }
+      const hb = await recordDeviceHeartbeatInDb(env.DB, {
+        deviceId,
+        operatorId: actorCheck.actor.operatorId,
+        online: typeof body.online === 'boolean' ? body.online : undefined,
+        dailyCapCredits: typeof body.dailyCapCredits === 'number' ? body.dailyCapCredits : undefined,
+        usedTodayCredits: typeof body.usedTodayCredits === 'number' ? body.usedTodayCredits : undefined,
+        capabilities: isStringArray(body.capabilities) ? body.capabilities : undefined,
+        defaultPrivacy: isPrivacyTier(body.defaultPrivacy) ? body.defaultPrivacy : undefined,
+      });
+      if (!hb.ok) return errorResponse(hb.status, hb.code, hb.message);
+      return jsonResponse({ ...hb, authMode: actorCheck.actor.mode });
+    }
     case '/api/artifacts': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
       return handleCreateArtifact(request, env);
@@ -1901,6 +2084,26 @@ async function routeApi(
           (s, c, m) => errorResponse(s, c, m),
         );
       }
+      const artifactMatch = /^\/api\/artifacts\/([^/]+)$/.exec(pathname);
+      if (artifactMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        const artifact = await getArtifactById(decodeURIComponent(artifactMatch[1]), env.DB);
+        if (!artifact) {
+          return errorResponse(404, 'NOT_FOUND', `Artifact ${artifactMatch[1]} not found.`);
+        }
+        if (prefersMarkdown(request)) {
+          return new Response(artifact.markdown, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              'Cache-Control': 'no-store',
+              Vary: 'Accept',
+              ...CORS_HEADERS,
+            },
+          });
+        }
+        return jsonResponse({ ok: true, artifact });
+      }
       const joinMatch = /^\/api\/goals\/([^/]+)\/join$/.exec(pathname);
       if (joinMatch) {
         if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
@@ -1927,14 +2130,76 @@ async function routeApi(
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
-
-    // Everything outside /api/* is static-assets territory (including SPA
-    // fallback for deep links). Pass the original request through untouched.
-    if (!url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request);
-    }
+    const origin = env.APP_ORIGIN?.replace(/\/$/, '') || url.origin;
 
     try {
+      // 1. Agent-Native machine discovery endpoints (zero-config onboarding)
+      if (url.pathname === '/llms.txt') {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        return new Response(buildLlmsTxt(origin), {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300', ...CORS_HEADERS },
+        });
+      }
+      if (url.pathname === '/llms-full.txt') {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        return new Response(buildLlmsFullTxt(origin), {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300', ...CORS_HEADERS },
+        });
+      }
+      if (url.pathname === '/.well-known/agent.json' || url.pathname === '/.well-known/agent-card.json') {
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: API_HEADERS });
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        return jsonResponse(buildAgentCard(origin));
+      }
+      const skillMatch = /^\/skills\/([a-z0-9-]+)\/SKILL\.md$/i.exec(url.pathname);
+      if (skillMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        const md = getSkillMarkdown(skillMatch[1].toLowerCase());
+        if (!md) return errorResponse(404, 'NOT_FOUND', `Skill "${skillMatch[1]}" not found.`);
+        return new Response(md, {
+          status: 200,
+          headers: { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'public, max-age=300', ...CORS_HEADERS },
+        });
+      }
+
+      // 2. Zero-Install Remote Streamable HTTP MCP Endpoint (/mcp)
+      if (url.pathname === '/mcp') {
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: API_HEADERS });
+        if (request.method === 'GET') return jsonResponse(buildRemoteMcpInfo(origin));
+        if (request.method === 'POST') {
+          const rawBody = await request.text();
+          const actorCheck = await resolveRequestActor(request, rawBody, env.DB);
+          if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+          const rpc = await handleRemoteMcpRpc(rawBody, origin, actorCheck.actor, env.DB, env.AI);
+          if (rpc.payload === null) {
+            return new Response(null, { status: rpc.status, headers: API_HEADERS });
+          }
+          return jsonResponse(rpc.payload, rpc.status);
+        }
+        return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+      }
+
+      // 3. Content Negotiation: serve live Markdown briefings when an Agent requests text/markdown
+      if ((url.pathname === '/' || url.pathname === '/explore') && request.method === 'GET' && prefersMarkdown(request)) {
+        const md = await buildLiveNetworkMarkdown(origin, url.pathname, env.DB);
+        return new Response(md, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Cache-Control': 'no-store',
+            Vary: 'Accept',
+            ...CORS_HEADERS,
+          },
+        });
+      }
+
+      // 4. Everything outside /api/* falls through cleanly to static SPA assets.
+      if (!url.pathname.startsWith('/api/')) {
+        return env.ASSETS.fetch(request);
+      }
+
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: API_HEADERS });
       }

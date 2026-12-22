@@ -7,7 +7,14 @@
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
     "run_worker_first": [
-      "/api/*"
+      "/api/*",
+      "/mcp",
+      "/llms.txt",
+      "/llms-full.txt",
+      "/.well-known/*",
+      "/skills/*",
+      "/",
+      "/explore"
     ]
   },
   "d1_databases": [
