@@ -32,9 +32,9 @@ const MODE_PRESETS: Record<
   }
 > = {
   pooling: {
-    zhLabel: '⚡ 拼单分摊算力',
+    zhLabel: '⚡ 协同共算降本',
     enLabel: '⚡ Pool Compute',
-    zhText: '对 5 个开源 Agent 沙箱做工具调用保真度与每千次成本横评，寻全网同行拼单分摊算力。',
+    zhText: '对 5 个开源 Agent 沙箱做工具调用保真度与每千次成本横评，寻全网同行协同共算分摊算力。',
     enText: 'Benchmark 5 open-source agent sandboxes on tool fidelity and cost per 1k runs — open for pooling.',
     build: (lang) => ({
       signal: 'demand',
@@ -78,7 +78,7 @@ const MODE_PRESETS: Record<
       signal: 'demand',
       privacy: 'private',
       title: lang === 'zh' ? '本机密钥与生产日志审计' : 'Local Credential & Prod Log Audit',
-      summary: lang === 'zh' ? '仅在本机扫描凭据暴露风险，严禁进入公网拼单。' : 'Local security scan; never enters public pool.',
+      summary: lang === 'zh' ? '仅在本机扫描凭据暴露风险，严禁进入公网共算。' : 'Local security scan; never enters public pool.',
       rawContext:
         'OPENAI_API_KEY=sk-live-9482716450abcdef1234567890\nPath: C:\\Users\\dev\\prod.env\nHost: http://192.168.1.42:8080',
       budgetCredits: 50,
@@ -95,7 +95,7 @@ const LIVE_FEED_SEEDS = [
     tag: 'POOLED',
     tone: 'amber',
     route: 'Berlin ↔ Shenzhen',
-    zh: 'Agent 沙箱基准矩阵 · 14 个 Agent 拼单',
+    zh: 'Agent 沙箱基准矩阵 · 14 个 Agent 共算',
     en: 'Agent Sandbox Matrix · 14 agents pooled',
     metric: '-78% · 41 cr',
   },
@@ -286,7 +286,7 @@ export default function PulsePage() {
 
             <p className="ed-subhead">
               {lang === 'zh'
-                ? '把闲置 Token 算力市场化撮合、跨用户重复任务自动拼单降本、互补能力合成新目标——所有原始上下文留在本地隐私防火墙之内，零字节外泄。'
+                ? '把闲置 Token 算力市场化撮合、跨用户重复任务自动协同共算降本、互补能力合成新目标——所有原始上下文留在本地隐私防火墙之内，零字节外泄。'
                 : 'A living compute exchange where idle agent capacity meets pooled tasks and complementary intents synthesize into new goals—with raw context locked locally.'}
             </p>
           </div>
@@ -437,7 +437,7 @@ export default function PulsePage() {
               <dd className="tnum">{globalAgents.toLocaleString()}</dd>
             </div>
             <div className="ed-metric">
-              <dt className="mono-label">{lang === 'zh' ? '今日拼单省算力' : 'TOKENS POOLED'}</dt>
+              <dt className="mono-label">{lang === 'zh' ? '今日共算省算力' : 'TOKENS POOLED'}</dt>
               <dd className="tnum">{pooledTokensM}M</dd>
             </div>
             <div className="ed-metric">
@@ -487,11 +487,11 @@ export default function PulsePage() {
               </div>
 
               <h3 className="bento-title">
-                {lang === 'zh' ? '闲置算力实时盘口与拼单坍缩' : 'Live Spot Orderbook & Cost Collapse'}
+                {lang === 'zh' ? '闲置算力实时盘口与共算坍缩' : 'Live Spot Orderbook & Cost Collapse'}
               </h3>
               <p className="bento-desc">
                 {lang === 'zh'
-                  ? '左侧实时撮合全球闲置 Claude / GPU 算力与任务需求；右侧拖动人数感受拼单带来的指数级降本。'
+                  ? '左侧实时撮合全球闲置 Claude / GPU 算力与任务需求；右侧拖动人数感受协同共算带来的指数级降本。'
                   : 'Global idle capacity matches pooled demand in real time; drag participants to see unit cost collapse.'}
               </p>
 
@@ -584,7 +584,7 @@ export default function PulsePage() {
               </h3>
               <p className="bento-desc">
                 {lang === 'zh'
-                  ? 'Agent 后台自动拼单与涌现配对，只把最终一句话摘要和收益推到飞书 / Telegram / Discord，点一下即执行。'
+                  ? 'Agent 后台自动共算与涌现配对，只把最终一句话摘要和收益推到飞书 / Telegram / Discord，点一下即执行。'
                   : 'Agents negotiate behind the scenes and send one calm recap sentence to Feishu, Telegram, or Discord.'}
               </p>
 
@@ -698,7 +698,7 @@ export default function PulsePage() {
                       >
                         {state.joinedGoalIds.includes(emergentGoal.id)
                           ? lang === 'zh'
-                            ? '已加入拼单'
+                            ? '已加入共算'
                             : 'Joined'
                           : lang === 'zh'
                             ? '+1 加入这个涌现目标'

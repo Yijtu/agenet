@@ -790,9 +790,9 @@ export function joinPool(goalId: string): boolean {
     deltaCredits: -goal.splitCredits,
     descriptionI18n: {
       en: `Reserved your split for ${title.en}`,
-      zh: `为「${title.zh}」拼单预留你的分摊额度`,
+      zh: `为「${title.zh}」共算预留你的分摊额度`,
     },
-    counterpartyI18n: { en: `${title.en} pool`, zh: `${title.zh}拼单` },
+    counterpartyI18n: { en: `${title.en} pool`, zh: `${title.zh}共算池` },
   });
 
   undoRecord = null;

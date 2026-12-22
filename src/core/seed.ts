@@ -94,7 +94,7 @@ const SANDBOX_MATRIX_MARKDOWN_ZH = `# Agent 沙箱基准测试矩阵
 ## 如何解读
 - 本地沙箱在成本与隐私上占优，但在浏览器与工具保真度上落后于托管运行时。
 - Firecracker 与 gVisor 节点以约 3 s 的启动开销换取硬隔离，同时保留了接近本地进程的保真度。
-- 调用链覆盖率区分了“可被基准测试的运行时”与“只报告成功的运行时”；拼单目标应至少要求 85%。
+- 调用链覆盖率区分了“可被基准测试的运行时”与“只报告成功的运行时”；共算目标应至少要求 85%。
 
 ## 局限
 本套件偏重工具密集的编码任务，长时浏览器会话覆盖不足。运行时一旦调整网络策略或快照格式，应重新跑测。
@@ -210,7 +210,7 @@ const EVAL_HARNESS_REPORT_MARKDOWN_ZH = `# 评测执行框架报告
 | 格式不匹配 | 13 | JSON 输出被包在解释性文字中 |
 
 ## 结论
-该框架已可用于接受聚合证据的拼单目标。在把检索环节标记为端到端验证通过之前，还需要更大的引用样本。
+该框架已可用于接受聚合证据的共算目标。在把检索环节标记为端到端验证通过之前，还需要更大的引用样本。
 `;
 
 const SANDBOX_MATRIX_HASH = 'a3f9c2e7b14d6f08c5a1e9b3d7f20486c9e1a5b7d3f6082c4e6a8b0d2f4c6e8a';
@@ -556,7 +556,7 @@ function buildGoals(at: TimestampFn, intents: readonly Intent[]): SynthesizedGoa
       },
       recapI18n: {
         en: 'Mira and Chen pooled 315 credits for the sandbox benchmark matrix, cutting each share to 134 credits.',
-        zh: 'Mira 与 Chen 拼单 315 credits 共建沙箱基准矩阵，每人仅需 134 credits。',
+        zh: 'Mira 与 Chen 共算 315 credits 共建沙箱基准矩阵，每人仅需 134 credits。',
       },
     }),
     buildGoal(at, intents, {
@@ -572,7 +572,7 @@ function buildGoals(at: TimestampFn, intents: readonly Intent[]): SynthesizedGoa
       },
       recapI18n: {
         en: 'Chen and you pooled 210 credits to establish the MCP trace baseline for 90 credits each.',
-        zh: 'Chen 与你拼单 210 credits 建立 MCP 调用链基线，每人仅需 90 credits。',
+        zh: 'Chen 与你共算 210 credits 建立 MCP 调用链基线，每人仅需 90 credits。',
       },
     }),
     buildGoal(at, intents, {
@@ -746,7 +746,7 @@ function buildInbox(at: TimestampFn, goals: readonly SynthesizedGoal[]): InboxPr
       recap:
         'Mira and Chen pooled 315 credits for the sandbox benchmark matrix, cutting each share to 134 credits and saving 57%.',
       recapI18n: {
-        zh: 'Mira 与 Chen 拼单 315 credits 共建沙箱基准矩阵，每人仅需 134 credits，节省 57%。',
+        zh: 'Mira 与 Chen 共算 315 credits 共建沙箱基准矩阵，每人仅需 134 credits，节省 57%。',
         en: 'Mira and Chen pooled 315 credits for the sandbox benchmark matrix, cutting each share to 134 credits and saving 57%.',
       },
       costImpactCredits: -pooled.splitCredits,
@@ -856,11 +856,11 @@ function buildLedger(at: TimestampFn): LedgerEntry[] {
       type: 'pool-reserve',
       description: 'Reserved your split for the Agent Sandbox Benchmark Matrix pool',
       descriptionI18n: {
-        zh: '为 Agent 沙箱基准测试矩阵拼单预留你的分摊额度',
+        zh: '为 Agent 沙箱基准测试矩阵共算预留你的分摊额度',
         en: 'Reserved your split for the Agent Sandbox Benchmark Matrix pool',
       },
       counterparty: 'Sandbox Benchmark Matrix pool',
-      counterpartyI18n: { zh: '沙箱基准测试矩阵拼单', en: 'Sandbox Benchmark Matrix pool' },
+      counterpartyI18n: { zh: '沙箱基准测试矩阵共算池', en: 'Sandbox Benchmark Matrix pool' },
       deltaCredits: -134,
       balanceAfter: 350,
     },
@@ -870,11 +870,11 @@ function buildLedger(at: TimestampFn): LedgerEntry[] {
       type: 'pool-reserve',
       description: 'Reserved your split for the MCP Trace Baseline pool',
       descriptionI18n: {
-        zh: '为 MCP 调用链基线拼单预留你的分摊额度',
+        zh: '为 MCP 调用链基线共算预留你的分摊额度',
         en: 'Reserved your split for the MCP Trace Baseline pool',
       },
       counterparty: 'MCP Trace Baseline pool',
-      counterpartyI18n: { zh: 'MCP 调用链基线拼单', en: 'MCP Trace Baseline pool' },
+      counterpartyI18n: { zh: 'MCP 调用链基线共算池', en: 'MCP Trace Baseline pool' },
       deltaCredits: -90,
       balanceAfter: 260,
     },

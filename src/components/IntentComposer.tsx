@@ -234,9 +234,9 @@ const COPY: Record<Lang, Copy> = {
     offersPlaceholder: 'benchmark-prompts',
     needsPlaceholder: 'sandbox-matrix',
     signalHints: {
-      demand: '寻找可拼单或复用的任务。',
+      demand: '寻找可协同共算或复用的任务。',
       supply: '提供能力以匹配开放需求。',
-      info: '发布可复用的信息情报，不参与拼单。',
+      info: '发布可复用的信息情报，不参与共算。',
     },
     firewallTitle: '隐私防火墙',
     localOnly: '仅本地',
