@@ -12,6 +12,7 @@
     "build": "pnpm run check && vite build",
     "build:mcp": "tsc -p packages/mcp/tsconfig.json",
     "check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p packages/mcp/tsconfig.json",
+    "eval:matching": "node --experimental-strip-types scripts/eval-matching.mjs",
     "preview": "vite preview",
     "test": "python scripts/verify.py"
   },

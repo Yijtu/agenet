@@ -16,5 +16,8 @@
       "database_name": "agenet-db",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "ai": {
+    "binding": "AI"
+  }
 }
