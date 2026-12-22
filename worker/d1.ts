@@ -8,7 +8,6 @@
  */
 
 import {
-  analyzeIntent,
   calculateSavingsPct,
   calculateSplitCredits,
   computeSpotPrice,
@@ -16,6 +15,15 @@ import {
   sanitizeContext,
 } from '../src/core/engine.ts';
 import { createSeedState } from '../src/core/seed.ts';
+import {
+  analyzeIntentWithSemantics,
+  buildArtifactEmbeddingText,
+  buildIntentEmbeddingText,
+  embedTextWithBgeM3,
+  type SemanticArtifact,
+  type SemanticIntent,
+  type WorkersAiBinding,
+} from './semantic.ts';
 import type {
   AnalysisResult,
   Artifact,
@@ -122,6 +130,7 @@ interface IntentRow {
   agent_device_id: string | null;
   status: Intent['status'];
   sanitized: number;
+  embedding_json?: string | null;
   created_at: string;
 }
 
@@ -185,6 +194,7 @@ interface ArtifactRow {
   provenance_hash: string;
   worker_name: string | null;
   tags_json: string;
+  embedding_json?: string | null;
   created_at: string;
 }
 
@@ -585,6 +595,7 @@ export interface PersistIntentResult {
 export async function createAndStoreIntent(
   db: D1Database,
   input: PersistIntentInput,
+  ai?: WorkersAiBinding,
 ): Promise<PersistIntentResult> {
   await ensureSeeded(db);
 
@@ -615,14 +626,32 @@ export async function createAndStoreIntent(
     sanitized: sanitize.redactions.length > 0 || input.privacy === 'sanitized',
   };
 
-  const [intentsRes, workersRes] = await db.batch([
+  const [intentsRes, workersRes, artifactsRes] = await db.batch([
     db.prepare(`SELECT * FROM intents WHERE privacy != 'private' ORDER BY created_at ASC`),
     db.prepare('SELECT * FROM agents ORDER BY created_at ASC'),
+    db.prepare('SELECT * FROM artifacts ORDER BY created_at DESC'),
   ]);
-  const existingIntents = (intentsRes.results as unknown as IntentRow[]).map(rowToIntent);
+  const existingIntents: SemanticIntent[] = (intentsRes.results as unknown as IntentRow[]).map((row) => ({
+    ...rowToIntent(row),
+    embedding: parseJson<number[] | null>(row.embedding_json, null),
+  }));
   const workers = (workersRes.results as unknown as AgentRow[]).map(rowToWorker);
+  const existingArtifacts: SemanticArtifact[] = (artifactsRes.results as unknown as ArtifactRow[]).map((row) => ({
+    ...rowToArtifact(row),
+    embedding: parseJson<number[] | null>(row.embedding_json, null),
+  }));
 
-  const analysis = analyzeIntent(intent, existingIntents, workers);
+  const incomingEmbedding =
+    intent.privacy === 'private'
+      ? null
+      : await embedTextWithBgeM3(buildIntentEmbeddingText(intent), ai);
+
+  const analysis = analyzeIntentWithSemantics(
+    { ...intent, embedding: incomingEmbedding },
+    existingIntents,
+    existingArtifacts,
+    workers,
+  );
 
   // Strict privacy invariant: Private intents never enter D1.
   if (intent.privacy === 'private') {
@@ -641,8 +670,8 @@ export async function createAndStoreIntent(
         `INSERT INTO intents
          (id, title, summary, title_i18n_json, summary_i18n_json, signal, privacy,
           tags_json, offers_json, needs_json, budget_credits, author, author_i18n_json,
-          operator_id, agent_device_id, status, sanitized, created_at)
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+          operator_id, agent_device_id, status, sanitized, embedding_json, created_at)
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         intent.id,
@@ -659,6 +688,7 @@ export async function createAndStoreIntent(
         intent.agentDeviceId ?? null,
         intent.status,
         intent.sanitized ? 1 : 0,
+        incomingEmbedding ? JSON.stringify(incomingEmbedding) : null,
         intent.createdAt,
       ),
   ];
@@ -955,6 +985,7 @@ export interface CreateArtifactInput {
 export async function createArtifactInDb(
   db: D1Database,
   input: CreateArtifactInput,
+  ai?: WorkersAiBinding,
 ): Promise<{ artifact: Artifact; sanitize: SanitizeResult; ledgerEntry: LedgerEntry | null }> {
   await ensureSeeded(db);
 
@@ -994,13 +1025,15 @@ export async function createArtifactInDb(
     tags: cleanTerms(input.tags),
   };
 
+  const artifactEmbedding = await embedTextWithBgeM3(buildArtifactEmbeddingText(artifact), ai);
+
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO artifacts
          (id, goal_id, title, title_i18n_json, summary, summary_i18n_json, kind,
-          markdown, markdown_zh, verification_json, provenance_hash, worker_name, tags_json, created_at)
-         VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          markdown, markdown_zh, verification_json, provenance_hash, worker_name, tags_json, embedding_json, created_at)
+         VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         artifact.id,
@@ -1014,6 +1047,7 @@ export async function createArtifactInDb(
         artifact.provenanceHash,
         artifact.workerName ?? null,
         JSON.stringify(artifact.tags),
+        artifactEmbedding ? JSON.stringify(artifactEmbedding) : null,
         artifact.createdAt,
       ),
   ];

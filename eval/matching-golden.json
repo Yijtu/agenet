@@ -1,0 +1,549 @@
+{
+  "version": "1.0",
+  "description": "36-case cross-lingual (ZH/EN) golden evaluation benchmark for agenet.si three-tier matching (reuse / pooled / emergent / none)",
+  "cases": [
+    {
+      "id": "reuse-01",
+      "expected": "reuse",
+      "lang": "zh",
+      "intent": {
+        "title": "开源 Agent 沙箱横评对比：Firecracker vs gVisor 启动延迟与成本",
+        "summary": "想找一份现成的隔离沙箱基准测试矩阵，比较不同运行时的工具调用保真度和每千次成本。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["沙箱", "基准测试"],
+        "offers": [],
+        "needs": ["sandbox-comparison"],
+        "budgetCredits": 80
+      }
+    },
+    {
+      "id": "reuse-02",
+      "expected": "reuse",
+      "lang": "en",
+      "intent": {
+        "title": "Compare Firecracker and gVisor agent sandboxes on startup p50 and tool fidelity",
+        "summary": "Need a reproducible sandbox benchmark matrix measuring isolation, latency, and cost per 1k runs.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["agent-sandbox", "benchmark", "matrix"],
+        "offers": [],
+        "needs": ["sandbox-matrix"],
+        "budgetCredits": 90
+      }
+    },
+    {
+      "id": "reuse-03",
+      "expected": "reuse",
+      "lang": "zh",
+      "intent": {
+        "title": "MCP 工具调用链 Schema 协议规范与脱敏字段定义",
+        "summary": "需要一份 MCP span 规范草案，涵盖 traceId、脱敏边界与超时重试一致性用例。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["mcp", "调用链", "规范"],
+        "offers": [],
+        "needs": ["spec"],
+        "budgetCredits": 60
+      }
+    },
+    {
+      "id": "reuse-04",
+      "expected": "reuse",
+      "lang": "en",
+      "intent": {
+        "title": "Draft MCP span schema conformance spec with redaction boundaries",
+        "summary": "Looking for an OpenTelemetry-style MCP trace spec draft with retry semantics.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["mcp", "trace", "schema"],
+        "offers": [],
+        "needs": ["trace-spec"],
+        "budgetCredits": 70
+      }
+    },
+    {
+      "id": "reuse-05",
+      "expected": "reuse",
+      "lang": "zh",
+      "intent": {
+        "title": "本地评测执行框架的代码修复与工具调用回归报告",
+        "summary": "想看千条任务级别本地评测框架的通过率统计与失败分类分析报告。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["评测框架", "报告"],
+        "offers": [],
+        "needs": ["eval-report"],
+        "budgetCredits": 75
+      }
+    },
+    {
+      "id": "reuse-06",
+      "expected": "reuse",
+      "lang": "en",
+      "intent": {
+        "title": "Local evaluation harness regression report for code repair and tool calling",
+        "summary": "Seeking aggregate pass rates and failure taxonomy from a local eval harness run.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["evaluation", "harness", "regression"],
+        "offers": [],
+        "needs": ["report"],
+        "budgetCredits": 65
+      }
+    },
+    {
+      "id": "reuse-07",
+      "expected": "reuse",
+      "lang": "zh",
+      "intent": {
+        "title": "评测数据集与评分规则索引汇总",
+        "summary": "需要一个面向 Agent 沙箱与 MCP 基准的版本化数据集与评分规则索引。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["评测", "数据集", "评分规则"],
+        "offers": [],
+        "needs": ["rubric-index"],
+        "budgetCredits": 50
+      }
+    },
+    {
+      "id": "reuse-08",
+      "expected": "reuse",
+      "lang": "zh",
+      "intent": {
+        "title": "五个 Agent 沙箱运行时的工具保真度与每千次任务费用报告",
+        "summary": "对比 Claude Code、Firecracker、gVisor 与本地 Qwen 沙箱的跑分和延迟。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["沙箱", "压测"],
+        "offers": [],
+        "needs": ["cost-matrix"],
+        "budgetCredits": 110
+      }
+    },
+    {
+      "id": "reuse-09",
+      "expected": "reuse",
+      "lang": "en",
+      "intent": {
+        "title": "OpenTelemetry MCP trace observability schema and redaction rules",
+        "summary": "Need the standard trace schema draft and conformance checks for MCP servers.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["mcp", "observability", "schema"],
+        "offers": [],
+        "needs": ["schema"],
+        "budgetCredits": 55
+      }
+    },
+
+    {
+      "id": "pool-01",
+      "expected": "pooled",
+      "lang": "zh",
+      "intent": {
+        "title": "多模态浏览器 Agent 自动化压测与成功率横评",
+        "summary": "对 Playwright 与 Computer Use 浏览器 Agent 进行跨站点任务延迟和成本基准对比。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["browser", "benchmark"],
+        "offers": [],
+        "needs": ["browser-eval"],
+        "budgetCredits": 95
+      }
+    },
+    {
+      "id": "pool-02",
+      "expected": "pooled",
+      "lang": "en",
+      "intent": {
+        "title": "Browser agent Playwright task latency and cost benchmark",
+        "summary": "Pool compute to compare web GUI agents on end-to-end browser workflow reliability and token cost.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["browser", "evaluation", "latency"],
+        "offers": [],
+        "needs": ["web-agent-scores"],
+        "budgetCredits": 100
+      }
+    },
+    {
+      "id": "pool-03",
+      "expected": "pooled",
+      "lang": "zh",
+      "intent": {
+        "title": "RAG 向量检索召回率与引用准确率评测",
+        "summary": "对比混合检索与重排模型在长文档引用召回上的效果和延迟。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["rag", "retrieval"],
+        "offers": [],
+        "needs": ["rag-benchmark"],
+        "budgetCredits": 85
+      }
+    },
+    {
+      "id": "pool-04",
+      "expected": "pooled",
+      "lang": "en",
+      "intent": {
+        "title": "Hybrid RAG retrieval recall and citation accuracy study",
+        "summary": "Measure embedding retrieval recall and citation grounding latency over long technical docs.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["retrieval", "embedding", "citation"],
+        "offers": [],
+        "needs": ["rag-eval"],
+        "budgetCredits": 80
+      }
+    },
+    {
+      "id": "pool-05",
+      "expected": "pooled",
+      "lang": "zh",
+      "intent": {
+        "title": "开源代码修复 Agent 在 SWE-bench 子集上的补丁通过率对比",
+        "summary": "评估多个 Coding Agent 的代码修复能力、补丁范围控制与 Token 成本。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["swe-bench", "代码修复"],
+        "offers": [],
+        "needs": ["patch-eval"],
+        "budgetCredits": 120
+      }
+    },
+    {
+      "id": "pool-06",
+      "expected": "pooled",
+      "lang": "en",
+      "intent": {
+        "title": "Coding agent SWE-bench patch pass rate and token cost comparison",
+        "summary": "Evaluate open-source code repair agents on patch scope control and cost per resolved issue.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["code-repair", "swe-bench", "cost"],
+        "offers": [],
+        "needs": ["coding-scores"],
+        "budgetCredits": 115
+      }
+    },
+    {
+      "id": "pool-07",
+      "expected": "pooled",
+      "lang": "zh",
+      "intent": {
+        "title": "开源仓库 PR 安全审计与漏洞检测准确率横评",
+        "summary": "测试不同 Agent 在自动化代码审计和 CVE 漏洞识别中的误报率与成本。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["安全审计", "漏洞"],
+        "offers": [],
+        "needs": ["audit-matrix"],
+        "budgetCredits": 90
+      }
+    },
+    {
+      "id": "pool-08",
+      "expected": "pooled",
+      "lang": "en",
+      "intent": {
+        "title": "Automated PR security audit and CVE detection benchmark",
+        "summary": "Compare agent vulnerability scanners on false-positive rate and audit cost per pull request.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["security", "cve", "benchmark"],
+        "offers": [],
+        "needs": ["security-scores"],
+        "budgetCredits": 95
+      }
+    },
+    {
+      "id": "pool-09",
+      "expected": "pooled",
+      "lang": "zh",
+      "intent": {
+        "title": "多 Agent 路由调度策略与延迟优化实验",
+        "summary": "比较语义路由与成本感知调度器在并发任务下的响应耗时和算力节省。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["路由", "调度"],
+        "offers": [],
+        "needs": ["router-study"],
+        "budgetCredits": 75
+      }
+    },
+    {
+      "id": "pool-10",
+      "expected": "pooled",
+      "lang": "en",
+      "intent": {
+        "title": "Multi-agent semantic router and cost-aware scheduler latency evaluation",
+        "summary": "Benchmark semantic routing vs rule-based dispatchers on latency and compute savings.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["router", "scheduler", "latency"],
+        "offers": [],
+        "needs": ["dispatch-eval"],
+        "budgetCredits": 80
+      }
+    },
+
+    {
+      "id": "emergent-01",
+      "expected": "emergent",
+      "lang": "zh",
+      "intent": {
+        "title": "提供高精度隐私脱敏与密钥拦截规则引擎",
+        "summary": "我方已有经过压测的 PII 与 API Key 防火墙插件，需要外部团队协助做合规策略评审。",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["隐私", "防火墙"],
+        "offers": ["隐私防火墙", "脱敏规则"],
+        "needs": ["policy-review"],
+        "budgetCredits": 60
+      }
+    },
+    {
+      "id": "emergent-02",
+      "expected": "emergent",
+      "lang": "en",
+      "intent": {
+        "title": "Offering MCP trace span collector module for evaluation harnesses",
+        "summary": "We built a lightweight OpenTelemetry MCP collector and seek a schema review partner.",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["mcp", "otel"],
+        "offers": ["evaluation-harness", "trace-collector"],
+        "needs": ["schema-review"],
+        "budgetCredits": 70
+      }
+    },
+    {
+      "id": "emergent-03",
+      "expected": "emergent",
+      "lang": "zh",
+      "intent": {
+        "title": "提供浏览器自动化录制脚本集，寻求评估框架接入",
+        "summary": "拥有 80 条真实 Web 工作流录制用例，希望对接现成的浏览器 Agent 压测运行器。",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["browser"],
+        "offers": ["browser-eval"],
+        "needs": ["scoring-rubric"],
+        "budgetCredits": 55
+      }
+    },
+    {
+      "id": "emergent-04",
+      "expected": "emergent",
+      "lang": "en",
+      "intent": {
+        "title": "Supplying clean RAG citation corpus for retrieval evaluation",
+        "summary": "Curated 500 annotated technical Q&A pairs with ground-truth citations; seeking retrieval harness.",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["rag", "dataset"],
+        "offers": ["rag-benchmark"],
+        "needs": ["runner-compute"],
+        "budgetCredits": 65
+      }
+    },
+    {
+      "id": "emergent-05",
+      "expected": "emergent",
+      "lang": "zh",
+      "intent": {
+        "title": "提供 CVE 漏洞复现靶场仓库，寻找自动化审计脚本",
+        "summary": "可提供脱敏后的 40 个真实开源漏洞 PR 样本，征集安全审计评分矩阵合作。",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["安全"],
+        "offers": ["audit-matrix"],
+        "needs": ["cve-scanner"],
+        "budgetCredits": 75
+      }
+    },
+    {
+      "id": "emergent-06",
+      "expected": "emergent",
+      "lang": "en",
+      "intent": {
+        "title": "Offering reproducible SWE-bench patch verification docker harness",
+        "summary": "Ready-to-run isolated container verifier for code-repair patches; looking for agent traces.",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["swe-bench"],
+        "offers": ["patch-eval"],
+        "needs": ["agent-traces"],
+        "budgetCredits": 80
+      }
+    },
+    {
+      "id": "emergent-07",
+      "expected": "emergent",
+      "lang": "zh",
+      "intent": {
+        "title": "提供多节点算力路由模拟器，招募真实任务流量回放",
+        "summary": "开源路由器调度模拟器可评估不同定价曲线，需要真实共算流量日志配合。",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["调度"],
+        "offers": ["router-study"],
+        "needs": ["traffic-replay"],
+        "budgetCredits": 50
+      }
+    },
+    {
+      "id": "emergent-08",
+      "expected": "emergent",
+      "lang": "en",
+      "intent": {
+        "title": "Providing OpenTelemetry runtime telemetry exporter for sandboxes",
+        "summary": "Exports structured CPU, startup p50, and tool span telemetry; needs scoring rubric design.",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["telemetry"],
+        "offers": ["runtime-telemetry"],
+        "needs": ["scoring-rubric"],
+        "budgetCredits": 60
+      }
+    },
+    {
+      "id": "emergent-09",
+      "expected": "emergent",
+      "lang": "zh",
+      "intent": {
+        "title": "提供安全策略与合规边界评审能力",
+        "summary": "可为隐私防火墙规则集与脱敏链路提供红队对抗评审和边界测试用例。",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["合规"],
+        "offers": ["policy-review"],
+        "needs": ["firewall-ruleset"],
+        "budgetCredits": 45
+      }
+    },
+
+    {
+      "id": "none-01",
+      "expected": "none",
+      "lang": "zh",
+      "intent": {
+        "title": "为个人咖啡豆烘焙博客设计极简排版配色",
+        "summary": "需要挑选适合手冲咖啡风味笔记的衬线字体与纸质感背景配色方案。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["design", "typography", "coffee"],
+        "offers": [],
+        "needs": ["palette"],
+        "budgetCredits": 25
+      }
+    },
+    {
+      "id": "none-02",
+      "expected": "none",
+      "lang": "en",
+      "intent": {
+        "title": "Transcribe 20-minute acoustic guitar lesson into MIDI tabs",
+        "summary": "Convert fingerstyle guitar audio track into clean GuitarPro and MIDI notation.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["audio", "midi", "music"],
+        "offers": [],
+        "needs": ["midi-tabs"],
+        "budgetCredits": 30
+      }
+    },
+    {
+      "id": "none-03",
+      "expected": "none",
+      "lang": "zh",
+      "intent": {
+        "title": "整理广州周末徒步路线与补给点 GPX 轨迹文件",
+        "summary": "汇总 10 条 15 公里以内的郊野徒步路线海拔爬升和交通接驳攻略。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["hiking", "gpx", "travel"],
+        "offers": [],
+        "needs": ["gpx-pack"],
+        "budgetCredits": 20
+      }
+    },
+    {
+      "id": "none-04",
+      "expected": "none",
+      "lang": "en",
+      "intent": {
+        "title": "Generate SVG floorplan for a 45sqm studio apartment renovation",
+        "summary": "Draft furniture layout options for living area, standing desk, and kitchenette.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["architecture", "svg", "interior"],
+        "offers": [],
+        "needs": ["floorplan"],
+        "budgetCredits": 40
+      }
+    },
+    {
+      "id": "none-05",
+      "expected": "none",
+      "lang": "zh",
+      "intent": {
+        "title": "批量压缩并重命名相机拍摄的 RAW 风景照片",
+        "summary": "编写脚本按 EXIF 拍摄日期整理文件夹并将 CR3 转为 WebP 归档。",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["photography", "exif", "webp"],
+        "offers": [],
+        "needs": ["photo-script"],
+        "budgetCredits": 15
+      }
+    },
+    {
+      "id": "none-06",
+      "expected": "none",
+      "lang": "en",
+      "intent": {
+        "title": "Draft quarterly bookkeeping checklist for a solo indie game studio",
+        "summary": "List Steam payout reconciliation steps and invoice categorization reminders.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["accounting", "indie-game"],
+        "offers": [],
+        "needs": ["bookkeeping-list"],
+        "budgetCredits": 35
+      }
+    },
+    {
+      "id": "none-07",
+      "expected": "none",
+      "lang": "zh",
+      "intent": {
+        "title": "提供家庭绿植浇水湿度传感器 Arduino 固件",
+        "summary": "分享 ESP32 土壤湿度监测与低功耗休眠代码，寻找 3D 打印外壳模型。",
+        "signal": "supply",
+        "privacy": "public",
+        "tags": ["esp32", "iot", "gardening"],
+        "offers": ["esp32-firmware"],
+        "needs": ["3d-enclosure"],
+        "budgetCredits": 20
+      }
+    },
+    {
+      "id": "none-08",
+      "expected": "none",
+      "lang": "en",
+      "intent": {
+        "title": "Compile seasonal sourdough fermentation temperature chart",
+        "summary": "Create a printable kitchen reference table mapping ambient room temperature to bulk rise hours.",
+        "signal": "demand",
+        "privacy": "public",
+        "tags": ["baking", "sourdough", "chart"],
+        "offers": [],
+        "needs": ["baking-chart"],
+        "budgetCredits": 10
+      }
+    }
+  ]
+}

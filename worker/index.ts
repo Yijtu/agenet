@@ -45,6 +45,7 @@ import {
   loadNetworkSnapshot,
   type D1Database,
 } from './d1.ts';
+import type { WorkersAiBinding } from './semantic.ts';
 import type {
   AgentDevice,
   AnalysisResult,
@@ -68,6 +69,7 @@ import type {
 export interface Env extends AuthEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB?: D1Database;
+  AI?: WorkersAiBinding;
 }
 
 const SERVICE_NAME = 'agenet' as const;
@@ -1541,12 +1543,16 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
     });
   }
 
-  const result = await createAndStoreIntent(env.DB, {
-    ...validation.input,
-    author,
-    operatorId: actor.operatorId,
-    agentDeviceId: actor.agentDeviceId,
-  });
+  const result = await createAndStoreIntent(
+    env.DB,
+    {
+      ...validation.input,
+      author,
+      operatorId: actor.operatorId,
+      agentDeviceId: actor.agentDeviceId,
+    },
+    env.AI,
+  );
 
   return jsonResponse({
     ok: true,
@@ -1678,20 +1684,24 @@ async function handleCreateArtifact(request: Request, env: Env): Promise<Respons
     return errorResponse(400, 'VALIDATION_ERROR', `Invalid artifact request: ${problems.join('; ')}.`);
   }
 
-  const result = await createArtifactInDb(env.DB, {
-    goalId: typeof body.goalId === 'string' && body.goalId.trim() ? body.goalId.trim() : undefined,
-    title,
-    summary,
-    kind,
-    markdown,
-    markdownZh: typeof body.markdownZh === 'string' && body.markdownZh.trim() ? body.markdownZh : undefined,
-    verification,
-    workerName:
-      (typeof body.workerName === 'string' && body.workerName.trim() ? body.workerName : undefined) ??
-      actorCheck.actor.author,
-    tags,
-    operatorId: actorCheck.actor.operatorId,
-  });
+  const result = await createArtifactInDb(
+    env.DB,
+    {
+      goalId: typeof body.goalId === 'string' && body.goalId.trim() ? body.goalId.trim() : undefined,
+      title,
+      summary,
+      kind,
+      markdown,
+      markdownZh: typeof body.markdownZh === 'string' && body.markdownZh.trim() ? body.markdownZh : undefined,
+      verification,
+      workerName:
+        (typeof body.workerName === 'string' && body.workerName.trim() ? body.workerName : undefined) ??
+        actorCheck.actor.author,
+      tags,
+      operatorId: actorCheck.actor.operatorId,
+    },
+    env.AI,
+  );
 
   return jsonResponse({
     ok: true,
