@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "vite",
     "build": "pnpm run check && vite build",
-    "check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json",
+    "build:mcp": "tsc -p packages/mcp/tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p packages/mcp/tsconfig.json",
     "preview": "vite preview",
     "test": "python scripts/verify.py"
   },
