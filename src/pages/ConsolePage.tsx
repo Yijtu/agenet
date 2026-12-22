@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ConsoleAgentControls from '../components/console/ConsoleAgentControls.tsx';
 import ConsoleBoundDevices from '../components/console/ConsoleBoundDevices.tsx';
+import ConsoleWebhookConfig from '../components/console/ConsoleWebhookConfig.tsx';
 import { CONSOLE_COPY, fillTemplate, type ConsoleCopy } from '../components/console/ConsoleCopy.ts';
 import ConsoleImPreview from '../components/console/ConsoleImPreview.tsx';
 import ConsoleInbox from '../components/console/ConsoleInbox.tsx';
@@ -198,8 +199,9 @@ export default function ConsolePage() {
         />
       </div>
 
-      {/* Bound Local Agent Devices (Ed25519) */}
+      {/* Bound Local Agent Devices (Ed25519) & IM Approval Webhooks */}
       <ConsoleBoundDevices />
+      <ConsoleWebhookConfig />
 
       {/* Middle: 1U Hardware Node Rack */}
       <ConsoleAgentControls />

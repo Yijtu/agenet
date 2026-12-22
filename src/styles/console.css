@@ -286,6 +286,34 @@
   color: var(--fg-faint);
 }
 
+.wh-channel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wh-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.wh-triggers label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.wh-saved-tag {
+  margin-left: auto;
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+
 .console-inbox-empty-title {
   font-weight: 600;
 }
