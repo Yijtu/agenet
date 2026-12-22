@@ -45,6 +45,13 @@ import {
   loadNetworkSnapshot,
   type D1Database,
 } from './d1.ts';
+import {
+  dispatchGoalWebhooks,
+  handleImActionCallback,
+  handleListWebhooks,
+  handleTestWebhook,
+  handleUpsertWebhook,
+} from './webhooks.ts';
 import type { WorkersAiBinding } from './semantic.ts';
 import type {
   AgentDevice,
@@ -70,6 +77,10 @@ export interface Env extends AuthEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB?: D1Database;
   AI?: WorkersAiBinding;
+}
+
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
 }
 
 const SERVICE_NAME = 'agenet' as const;
@@ -1474,7 +1485,11 @@ async function handleNetwork(request: Request, env: Env): Promise<Response> {
   return jsonResponse(snapshot);
 }
 
-async function handleCreateIntent(request: Request, env: Env): Promise<Response> {
+async function handleCreateIntent(
+  request: Request,
+  env: Env,
+  ctx?: ExecutionContextLike,
+): Promise<Response> {
   let rawBody: string;
   try {
     rawBody = await request.text();
@@ -1553,6 +1568,26 @@ async function handleCreateIntent(request: Request, env: Env): Promise<Response>
     },
     env.AI,
   );
+
+  // Fire-and-forget minimal-attention IM notification (never blocks or fails primary response).
+  if (
+    result.persisted &&
+    result.analysis.goal &&
+    (result.analysis.action === 'pooled' || result.analysis.action === 'emergent')
+  ) {
+    const origin = env.APP_ORIGIN?.replace(/\/$/, '') || new URL(request.url).origin;
+    const notifyPromise = dispatchGoalWebhooks(
+      env.DB,
+      result.analysis.goal,
+      origin,
+      actor.operatorId,
+    );
+    if (ctx) {
+      ctx.waitUntil(notifyPromise);
+    } else {
+      void notifyPromise;
+    }
+  }
 
   return jsonResponse({
     ok: true,
@@ -1712,7 +1747,12 @@ async function handleCreateArtifact(request: Request, env: Env): Promise<Respons
   });
 }
 
-async function routeApi(request: Request, pathname: string, env: Env): Promise<Response> {
+async function routeApi(
+  request: Request,
+  pathname: string,
+  env: Env,
+  ctx?: ExecutionContextLike,
+): Promise<Response> {
   switch (pathname) {
     case '/api/health': {
       if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
@@ -1785,7 +1825,53 @@ async function routeApi(request: Request, pathname: string, env: Env): Promise<R
     }
     case '/api/intents': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
-      return handleCreateIntent(request, env);
+      return handleCreateIntent(request, env, ctx);
+    }
+    case '/api/webhooks': {
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      if (request.method === 'GET') {
+        return handleListWebhooks(
+          request,
+          env.DB,
+          (b) => jsonResponse(b),
+          (s, c, m) => errorResponse(s, c, m),
+        );
+      }
+      if (request.method === 'POST') {
+        const parsed = await readJsonObject(request);
+        if (!parsed.ok) return parsed.response;
+        return handleUpsertWebhook(
+          request,
+          parsed.body,
+          env.DB,
+          (b) => jsonResponse(b),
+          (s, c, m) => errorResponse(s, c, m),
+        );
+      }
+      return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+    }
+    case '/api/webhooks/test': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const parsed = await readJsonObject(request);
+      if (!parsed.ok) return parsed.response;
+      return handleTestWebhook(
+        request,
+        parsed.body,
+        env.DB,
+        (b) => jsonResponse(b),
+        (s, c, m) => errorResponse(s, c, m),
+      );
+    }
+    case '/api/im/action': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      return handleImActionCallback(
+        request,
+        env.DB,
+        (b) => jsonResponse(b),
+        (s, c, m) => errorResponse(s, c, m),
+      );
     }
     case '/api/artifacts': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
@@ -1839,7 +1925,7 @@ async function routeApi(request: Request, pathname: string, env: Env): Promise<R
 /* -------------------------------------------------------------------------- */
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
 
     // Everything outside /api/* is static-assets territory (including SPA
@@ -1852,7 +1938,7 @@ export default {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: API_HEADERS });
       }
-      return await routeApi(request, url.pathname, env);
+      return await routeApi(request, url.pathname, env, ctx);
     } catch (error) {
       console.error('[agenet] unhandled API error', error);
       return errorResponse(
