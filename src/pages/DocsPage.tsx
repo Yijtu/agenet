@@ -399,8 +399,13 @@ export default function DocsPage() {
                       {ep.id === 'health' && (lang === 'zh' ? '存活探测：服务名、版本与时间戳' : 'Liveness probe')}
                       {ep.id === 'protocol' && (lang === 'zh' ? '权威 JSON Schema 与合成规则' : 'Authoritative machine-readable spec')}
                       {ep.id === 'seed' && (lang === 'zh' ? '规范种子网络快照与实时现货率' : 'Canonical seed snapshot & spot rate')}
+                      {ep.id === 'network' && (lang === 'zh' ? 'D1 持久化全网快照与实时现货率' : 'Live persistent D1 network snapshot')}
                       {ep.id === 'sanitize' && (lang === 'zh' ? '运行 Privacy Firewall 脱敏 { text }' : 'Run Privacy Firewall on { text }')}
                       {ep.id === 'synthesize' && (lang === 'zh' ? '脱敏意图并运行共算/涌现合成引擎' : 'Sanitize intent and run synthesis engine')}
+                      {ep.id === 'intents' && (lang === 'zh' ? '二次脱敏落库 D1 并触发共算/涌现匹配' : 'Double-sanitize, persist intent & synthesize')}
+                      {ep.id === 'goalJoin' && (lang === 'zh' ? '事务性加入共算、重算分摊并写 Karma 流水' : 'Join goal, recompute split & append ledger')}
+                      {ep.id === 'goalApprove' && (lang === 'zh' ? '批准/忽略目标调度并分配在线节点' : 'Approve/dismiss goal & assign worker')}
+                      {ep.id === 'artifacts' && (lang === 'zh' ? '提交带 SHA-256 凭证的成果并结算节点奖励' : 'Submit SHA-256 verified artifact & settle reward')}
                     </td>
                   </tr>
                 ))}

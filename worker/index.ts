@@ -25,9 +25,18 @@ import {
   sanitizeContext,
 } from '../src/core/engine.ts';
 import { createSeedState } from '../src/core/seed.ts';
+import {
+  approveGoalInDb,
+  createAndStoreIntent,
+  createArtifactInDb,
+  joinGoalInDb,
+  loadNetworkSnapshot,
+  type D1Database,
+} from './d1.ts';
 import type {
   AgentDevice,
   AnalysisResult,
+  ArtifactKind,
   DispatchRequest,
   Intent,
   Operator,
@@ -36,6 +45,7 @@ import type {
   SignalKind,
   SignedRequestMeta,
   SynthesizedGoal,
+  VerificationMethod,
   WebhookConfig,
 } from '../src/core/types.ts';
 
@@ -45,6 +55,7 @@ import type {
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
+  DB?: D1Database;
 }
 
 const SERVICE_NAME = 'agenet' as const;
@@ -1032,6 +1043,56 @@ const PROTOCOL_ENDPOINTS = [
     errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
   },
   {
+    method: 'GET',
+    path: '/api/network',
+    summary:
+      'Returns the live persistent network snapshot from Cloudflare D1 (intents, goals, workers, artifacts, inbox, ledger, spotPrice). Auto-seeds on first read; gracefully falls back to canonical seed if DB is unbound.',
+    authentication: 'none',
+    requestBody: null,
+    responseBody: { schema: null, description: 'NetworkState with spotPrice and storage ("d1" | "seed").' },
+    errors: ['METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'POST',
+    path: '/api/intents',
+    summary:
+      'Runs server-side Privacy Firewall double-sanitization, executes synthesis against live D1 state, and persists non-private intents & synthesized goals to Cloudflare D1.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: { schema: 'SynthesizeRequest' },
+    responseBody: { schema: 'SynthesisResponse' },
+    errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'POST',
+    path: '/api/goals/:id/join',
+    summary:
+      'Transactionally joins an open/proposed non-private goal, recalculates splitCredits & savingsPct, and appends a pool-reserve Karma ledger entry.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, goal, ledgerEntry }.' },
+    errors: ['NOT_FOUND', 'INVALID_STATE', 'ALREADY_JOINED', 'DB_UNAVAILABLE', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'POST',
+    path: '/api/goals/:id/approve',
+    summary:
+      'Approves (default) or dismisses ({ "action": "dismiss" }) a goal, assigns an online worker, and appends a goal-approval Karma ledger entry.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, goal, ledgerEntry }.' },
+    errors: ['INVALID_JSON', 'NOT_FOUND', 'INVALID_STATE', 'DB_UNAVAILABLE', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
+    method: 'POST',
+    path: '/api/artifacts',
+    summary:
+      'Sanitizes and persists a verified deliverable Markdown artifact with SHA-256 provenanceHash; marks linked goal verified and settles worker Karma reward.',
+    authentication: 'optional-session-or-ed25519',
+    requestBody: null,
+    responseBody: { schema: null, description: '{ ok: true, artifact, sanitize, ledgerEntry }.' },
+    errors: ['INVALID_JSON', 'VALIDATION_ERROR', 'DB_UNAVAILABLE', 'METHOD_NOT_ALLOWED', 'INTERNAL_ERROR'],
+  },
+  {
     method: 'OPTIONS',
     path: '/api/*',
     summary: 'CORS preflight for any /api/* path. Responds 204 with an empty body.',
@@ -1330,7 +1391,199 @@ async function handleSynthesize(request: Request): Promise<Response> {
   });
 }
 
-async function routeApi(request: Request, pathname: string): Promise<Response> {
+async function handleNetwork(env: Env): Promise<Response> {
+  if (!env.DB) {
+    const state = createSeedState();
+    const spotPrice = computeSpotPrice(state.workers, state.goals);
+    return jsonResponse({ ...state, spotPrice, storage: 'seed' });
+  }
+  const snapshot = await loadNetworkSnapshot(env.DB);
+  return jsonResponse(snapshot);
+}
+
+async function handleCreateIntent(request: Request, env: Env): Promise<Response> {
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) return parsed.response;
+
+  const validation = parseSynthesizeInput(parsed.body);
+  if (!validation.ok) {
+    return errorResponse(400, 'VALIDATION_ERROR', validation.message);
+  }
+  const author =
+    typeof parsed.body.author === 'string' && parsed.body.author.trim().length > 0
+      ? parsed.body.author.trim()
+      : 'API';
+
+  if (!env.DB) {
+    const input = validation.input;
+    const titleSanitized = sanitizeContext(input.title);
+    const summarySanitized = sanitizeContext(input.summary);
+    const sanitize: SanitizeResult = {
+      sanitizedText: `${titleSanitized.sanitizedText}\n\n${summarySanitized.sanitizedText}`,
+      redactions: [...titleSanitized.redactions, ...summarySanitized.redactions],
+      recommendedTier: highestTier(titleSanitized.recommendedTier, summarySanitized.recommendedTier),
+    };
+    const intent: Intent = {
+      id: makeId('intent'),
+      title: titleSanitized.sanitizedText,
+      summary: summarySanitized.sanitizedText,
+      signal: input.signal,
+      privacy: input.privacy,
+      tags: cleanTerms(input.tags),
+      offers: cleanTerms(input.offers),
+      needs: cleanTerms(input.needs),
+      budgetCredits: input.budgetCredits,
+      author,
+      createdAt: new Date().toISOString(),
+      status: input.privacy === 'private' ? 'isolated' : 'open',
+      sanitized: sanitize.redactions.length > 0 || input.privacy === 'sanitized',
+    };
+    const seed = createSeedState();
+    const analysis = analyzeIntent(intent, seed.intents, seed.workers);
+    return jsonResponse({
+      ok: true,
+      persisted: false,
+      intent,
+      sanitize,
+      ...analysis,
+      goal: analysis.goal ?? null,
+      reuseHint: analysis.reuseHint ?? null,
+      dispatch: analysis.dispatch ?? null,
+      matchCount: analysis.matches.length,
+    });
+  }
+
+  const result = await createAndStoreIntent(env.DB, {
+    ...validation.input,
+    author,
+  });
+
+  return jsonResponse({
+    ok: true,
+    persisted: result.persisted,
+    intent: result.intent,
+    sanitize: result.sanitize,
+    ...result.analysis,
+    goal: result.analysis.goal ?? null,
+    reuseHint: result.analysis.reuseHint ?? null,
+    dispatch: result.analysis.dispatch ?? null,
+    matchCount: result.analysis.matches.length,
+  });
+}
+
+async function handleJoinGoal(goalId: string, env: Env): Promise<Response> {
+  if (!env.DB) {
+    return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+  }
+  const result = await joinGoalInDb(env.DB, goalId);
+  if (!result.ok) {
+    return errorResponse(result.status, result.code, result.message);
+  }
+  return jsonResponse({ ok: true, goal: result.goal, ledgerEntry: result.ledgerEntry });
+}
+
+async function handleApproveGoal(request: Request, goalId: string, env: Env): Promise<Response> {
+  if (!env.DB) {
+    return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+  }
+  let action: 'approve' | 'dismiss' = 'approve';
+  const raw = await request.text();
+  if (raw.trim().length > 0) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch {
+      return errorResponse(400, 'INVALID_JSON', 'Request body is not valid JSON.');
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return errorResponse(400, 'VALIDATION_ERROR', 'Request body must be a JSON object.');
+    }
+    const candidate = (parsed as Record<string, unknown>).action;
+    if (candidate === 'dismiss') {
+      action = 'dismiss';
+    } else if (candidate !== undefined && candidate !== 'approve') {
+      return errorResponse(400, 'VALIDATION_ERROR', '"action" must be "approve" or "dismiss".');
+    }
+  }
+  const result = await approveGoalInDb(env.DB, goalId, action);
+  if (!result.ok) {
+    return errorResponse(result.status, result.code, result.message);
+  }
+  return jsonResponse({ ok: true, goal: result.goal, ledgerEntry: result.ledgerEntry });
+}
+
+async function handleCreateArtifact(request: Request, env: Env): Promise<Response> {
+  if (!env.DB) {
+    return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+  }
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) return parsed.response;
+
+  const body = parsed.body;
+  const problems: string[] = [];
+
+  const title = typeof body.title === 'string' && body.title.trim().length > 0 ? body.title : undefined;
+  if (!title) problems.push('"title" must be a non-empty string');
+
+  const summary =
+    typeof body.summary === 'string' && body.summary.trim().length > 0 ? body.summary : undefined;
+  if (!summary) problems.push('"summary" must be a non-empty string');
+
+  const markdown =
+    typeof body.markdown === 'string' && body.markdown.trim().length > 0 ? body.markdown : undefined;
+  if (!markdown) problems.push('"markdown" must be a non-empty string');
+
+  let kind: ArtifactKind = 'deliverable';
+  if (body.kind !== undefined) {
+    if (typeof body.kind === 'string' && (ARTIFACT_KINDS as readonly string[]).includes(body.kind)) {
+      kind = body.kind as ArtifactKind;
+    } else {
+      problems.push('"kind" must be one of "matrix", "spec", "report", or "deliverable"');
+    }
+  }
+
+  let verification: VerificationMethod[] = ['cross-judge'];
+  if (body.verification !== undefined) {
+    if (
+      Array.isArray(body.verification) &&
+      body.verification.every(
+        (v: unknown) => typeof v === 'string' && (VERIFICATION_METHODS as readonly string[]).includes(v),
+      )
+    ) {
+      verification = body.verification as VerificationMethod[];
+    } else {
+      problems.push('"verification" must be an array of valid VerificationMethod values');
+    }
+  }
+
+  const tags = body.tags === undefined ? [] : isStringArray(body.tags) ? body.tags : undefined;
+  if (tags === undefined) problems.push('"tags" must be an array of strings when provided');
+
+  if (problems.length > 0 || !title || !summary || !markdown || tags === undefined) {
+    return errorResponse(400, 'VALIDATION_ERROR', `Invalid artifact request: ${problems.join('; ')}.`);
+  }
+
+  const result = await createArtifactInDb(env.DB, {
+    goalId: typeof body.goalId === 'string' && body.goalId.trim() ? body.goalId.trim() : undefined,
+    title,
+    summary,
+    kind,
+    markdown,
+    markdownZh: typeof body.markdownZh === 'string' && body.markdownZh.trim() ? body.markdownZh : undefined,
+    verification,
+    workerName: typeof body.workerName === 'string' && body.workerName.trim() ? body.workerName : undefined,
+    tags,
+  });
+
+  return jsonResponse({
+    ok: true,
+    artifact: result.artifact,
+    sanitize: result.sanitize,
+    ledgerEntry: result.ledgerEntry,
+  });
+}
+
+async function routeApi(request: Request, pathname: string, env: Env): Promise<Response> {
   switch (pathname) {
     case '/api/health': {
       if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
@@ -1346,6 +1599,10 @@ async function routeApi(request: Request, pathname: string): Promise<Response> {
       const spotPrice = computeSpotPrice(state.workers, state.goals);
       return jsonResponse({ ...state, spotPrice });
     }
+    case '/api/network': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      return handleNetwork(env);
+    }
     case '/api/sanitize': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
       return handleSanitize(request);
@@ -1354,12 +1611,31 @@ async function routeApi(request: Request, pathname: string): Promise<Response> {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
       return handleSynthesize(request);
     }
-    default:
+    case '/api/intents': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      return handleCreateIntent(request, env);
+    }
+    case '/api/artifacts': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      return handleCreateArtifact(request, env);
+    }
+    default: {
+      const joinMatch = /^\/api\/goals\/([^/]+)\/join$/.exec(pathname);
+      if (joinMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+        return handleJoinGoal(decodeURIComponent(joinMatch[1]), env);
+      }
+      const approveMatch = /^\/api\/goals\/([^/]+)\/approve$/.exec(pathname);
+      if (approveMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+        return handleApproveGoal(request, decodeURIComponent(approveMatch[1]), env);
+      }
       return errorResponse(
         404,
         'NOT_FOUND',
         `No API endpoint matches ${pathname}. See GET /api/protocol for the endpoint list.`,
       );
+    }
   }
 }
 
@@ -1381,7 +1657,7 @@ export default {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: API_HEADERS });
       }
-      return await routeApi(request, url.pathname);
+      return await routeApi(request, url.pathname, env);
     } catch (error) {
       console.error('[agenet] unhandled API error', error);
       return errorResponse(

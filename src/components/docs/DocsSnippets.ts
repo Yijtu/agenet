@@ -437,7 +437,18 @@ export const SCHEMA_SNIPPETS: Record<SchemaId, SchemaSnippet> = {
 /* Worker endpoints                                                           */
 /* -------------------------------------------------------------------------- */
 
-export const ENDPOINT_IDS = ['health', 'protocol', 'seed', 'sanitize', 'synthesize'] as const;
+export const ENDPOINT_IDS = [
+  'health',
+  'protocol',
+  'seed',
+  'network',
+  'sanitize',
+  'synthesize',
+  'intents',
+  'goalJoin',
+  'goalApprove',
+  'artifacts',
+] as const;
 
 export type EndpointId = (typeof ENDPOINT_IDS)[number];
 
@@ -451,6 +462,11 @@ export const ENDPOINTS: readonly EndpointRow[] = [
   { id: 'health', method: 'GET', route: '/api/health' },
   { id: 'protocol', method: 'GET', route: '/api/protocol' },
   { id: 'seed', method: 'GET', route: '/api/seed' },
+  { id: 'network', method: 'GET', route: '/api/network' },
   { id: 'sanitize', method: 'POST', route: '/api/sanitize' },
   { id: 'synthesize', method: 'POST', route: '/api/synthesize' },
+  { id: 'intents', method: 'POST', route: '/api/intents' },
+  { id: 'goalJoin', method: 'POST', route: '/api/goals/:id/join' },
+  { id: 'goalApprove', method: 'POST', route: '/api/goals/:id/approve' },
+  { id: 'artifacts', method: 'POST', route: '/api/artifacts' },
 ];
