@@ -77,11 +77,18 @@
   color: var(--fg-muted);
   font-size: 13px;
   font-weight: 500;
-  transition: all var(--dur-1) var(--ease-out);
+  transition:
+    background-color 180ms var(--ease-emil),
+    color 180ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .ed-link:hover {
   color: var(--fg);
+}
+
+.ed-link:active {
+  transform: scale(0.96);
 }
 
 .ed-link.is-active {
@@ -131,13 +138,21 @@
   border-radius: var(--radius-pill);
   color: var(--fg-faint);
   font-size: 11px;
-  transition: all var(--dur-1) var(--ease-out);
+  transition:
+    border-color 160ms var(--ease-emil),
+    background-color 160ms var(--ease-emil),
+    color 160ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .ed-ctrl:hover {
   border-color: var(--hair-strong);
   background: var(--surface);
   color: var(--fg);
+}
+
+.ed-ctrl:active {
+  transform: scale(0.96);
 }
 
 .ed-ctrl .is-on {
@@ -158,13 +173,21 @@
   border: 1px solid var(--hair);
   border-radius: var(--radius-pill);
   color: var(--fg-muted);
-  transition: all var(--dur-1) var(--ease-out);
+  transition:
+    border-color 160ms var(--ease-emil),
+    background-color 160ms var(--ease-emil),
+    color 160ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .ed-icon:hover {
   border-color: var(--hair-strong);
   background: var(--surface);
   color: var(--fg);
+}
+
+.ed-icon:active {
+  transform: scale(0.96);
 }
 
 .ed-auth-btn {
@@ -192,11 +215,17 @@
   font-size: 11.5px;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: border-color var(--dur-1) var(--ease-out);
+  transition:
+    border-color 160ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .ed-operator-chip:hover {
   border-color: var(--hair-strong);
+}
+
+.ed-operator-chip:active {
+  transform: scale(0.97);
 }
 
 .ed-operator-avatar,
