@@ -32,9 +32,9 @@
   align-items: center;
   gap: 16px;
   height: var(--nav-h);
-  max-width: var(--page-max-width);
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 0 var(--page-pad-x);
+  padding: 0 28px;
 }
 
 .ed-brand {
@@ -61,10 +61,6 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--hair);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
 }
 
 .ed-link {
@@ -72,19 +68,20 @@
   align-items: center;
   gap: 6px;
   height: 30px;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
+  padding: 0 12px;
+  border-radius: 6px;
   color: var(--fg-muted);
   font-size: 13px;
   font-weight: 500;
   transition:
-    background-color 180ms var(--ease-emil),
-    color 180ms var(--ease-emil),
+    background-color 160ms var(--ease-emil),
+    color 160ms var(--ease-emil),
     transform 120ms var(--ease-emil);
 }
 
 .ed-link:hover {
   color: var(--fg);
+  background: var(--surface-2);
 }
 
 .ed-link:active {
@@ -92,8 +89,8 @@
 }
 
 .ed-link.is-active {
-  background: var(--fg);
-  color: var(--fg-invert);
+  background: var(--surface-2);
+  color: var(--fg);
   font-weight: 600;
 }
 
@@ -135,7 +132,7 @@
   height: 30px;
   padding: 0 10px;
   border: 1px solid var(--hair);
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   color: var(--fg-faint);
   font-size: 11px;
   transition:
@@ -171,7 +168,7 @@
   width: 30px;
   height: 30px;
   border: 1px solid var(--hair);
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   color: var(--fg-muted);
   transition:
     border-color 160ms var(--ease-emil),
@@ -258,6 +255,10 @@
   border-left: 1px solid var(--hair);
   color: var(--accent-ink);
   font-weight: 600;
+}
+
+.ed-cta {
+  border-radius: 6px;
 }
 
 .ed-menu-btn {
@@ -427,7 +428,11 @@
   .ed-operator {
     display: none;
   }
-  .ed-menu-btn {
+  .ed-cta {
+  border-radius: 6px;
+}
+
+.ed-menu-btn {
     display: inline-flex;
   }
 }

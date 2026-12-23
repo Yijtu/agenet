@@ -44,7 +44,11 @@ const SCENES: Record<
   },
 };
 
-export default function PrivacyFlowDiagram() {
+interface PrivacyFlowDiagramProps {
+  embedded?: boolean;
+}
+
+export default function PrivacyFlowDiagram({ embedded = false }: PrivacyFlowDiagramProps) {
   const { lang } = useI18n();
   const [scene, setScene] = useState<FlowScene>('sanitized');
   const active = SCENES[scene];
@@ -53,9 +57,34 @@ export default function PrivacyFlowDiagram() {
   const isReuse = scene === 'reuse';
   const isSanitized = scene === 'sanitized';
 
-  return (
-    <section className="flow-band" aria-label="Privacy Boundary & Routing Architecture">
-      <div className="ed-wrap">
+  const content = (
+    <>
+      {embedded ? (
+        <div className="flow-embedded-bar">
+          <div className="flow-tabs is-embedded" role="tablist" aria-label="Data flow scenarios">
+            {(['sanitized', 'reuse', 'private'] as const).map((id) => {
+              const s = SCENES[id];
+              const on = scene === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={`flow-tab${on ? ' is-active' : ''}`}
+                  onClick={() => setScene(id)}
+                >
+                  <span className="mono">{s.idx}</span>
+                  <span>{lang === 'zh' ? s.zhLabel : s.enLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+          <span className={`flow-metric mono tnum is-${scene}`}>
+            {lang === 'zh' ? active.zhMetric : active.enMetric}
+          </span>
+        </div>
+      ) : (
         <div className="flow-head" data-reveal>
           <div>
             <span className="eyebrow">01 // TRUST BOUNDARY &amp; DATA FLOW</span>
@@ -92,8 +121,9 @@ export default function PrivacyFlowDiagram() {
             })}
           </div>
         </div>
+      )}
 
-        <div className="flow-stage" data-reveal style={{ ['--reveal-delay' as string]: '80ms' }}>
+      <div className={`flow-stage${embedded ? ' is-embedded' : ''}`}>
           <svg
             className="flow-svg"
             viewBox="0 0 1120 310"
@@ -323,12 +353,23 @@ export default function PrivacyFlowDiagram() {
 
           <div className="flow-foot">
             <p className="flow-caption">{lang === 'zh' ? active.zhCaption : active.enCaption}</p>
-            <span className={`flow-metric mono tnum is-${scene}`}>
-              {lang === 'zh' ? active.zhMetric : active.enMetric}
-            </span>
+            {!embedded ? (
+              <span className={`flow-metric mono tnum is-${scene}`}>
+                {lang === 'zh' ? active.zhMetric : active.enMetric}
+              </span>
+            ) : null}
           </div>
         </div>
-      </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="flow-embedded">{content}</div>;
+  }
+
+  return (
+    <section className="flow-band" aria-label="Privacy Boundary & Routing Architecture">
+      <div className="ed-wrap">{content}</div>
     </section>
   );
 }
