@@ -2,7 +2,7 @@ import { useState, type MouseEvent } from 'react';
 import { logoutSession, useAuthSession } from '../core/authStore.ts';
 import { useI18n } from '../core/i18n.ts';
 import { navigate, useRoute, type RoutePath } from '../core/router.ts';
-import { useNetworkState, useSpotPrice } from '../core/store.ts';
+import { useNetworkState } from '../core/store.ts';
 import { useTheme } from '../core/theme.ts';
 import { ArrowUpRight, Command, LogoMark, Menu, Moon, Sun, X } from './Icons.tsx';
 
@@ -11,10 +11,9 @@ interface TopNavProps {
 }
 
 const NAV_ITEMS: readonly { path: RoutePath; zh: string; en: string }[] = [
-  { path: '/', zh: '网络', en: 'Network' },
-  { path: '/explore', zh: '交易所', en: 'Exchange' },
-  { path: '/console', zh: '指挥台', en: 'Console' },
-  { path: '/docs', zh: '协议', en: 'Protocol' },
+  { path: '/', zh: '概览', en: 'Overview' },
+  { path: '/explore', zh: '市场', en: 'Market' },
+  { path: '/docs', zh: '接入', en: 'Docs' },
 ];
 
 export default function TopNav({ onOpenCommand }: TopNavProps) {
@@ -22,7 +21,6 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
   const { t, lang, toggleLang } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const state = useNetworkState();
-  const spotPrice = useSpotPrice();
   const auth = useAuthSession();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -35,14 +33,16 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
     navigate(target);
   }
 
-  function handleInject(): void {
+  function handleConnect(): void {
     setMobileOpen(false);
-    if (path !== '/') {
-      navigate('/');
-      window.setTimeout(() => window.dispatchEvent(new CustomEvent('agenet:open-composer')), 80);
-    } else {
-      window.dispatchEvent(new CustomEvent('agenet:open-composer'));
+    if (path === '/') {
+      const target = document.getElementById('connect');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
     }
+    navigate('/docs');
   }
 
   return (
@@ -63,7 +63,6 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
         <nav className="ed-links" aria-label={t('nav.primary')}>
           {NAV_ITEMS.map((item) => {
             const active = path === item.path;
-            const badge = item.path === '/console' && pendingInbox > 0 ? pendingInbox : 0;
             return (
               <a
                 key={item.path}
@@ -73,17 +72,23 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
                 onClick={(e) => handleNavClick(e, item.path)}
               >
                 <span>{lang === 'zh' ? item.zh : item.en}</span>
-                {badge > 0 ? <span className="ed-badge mono tnum">{badge}</span> : null}
               </a>
             );
           })}
+          {auth.authenticated ? (
+            <a
+              href="/console"
+              className={`ed-link${path === '/console' ? ' is-active' : ''}`}
+              aria-current={path === '/console' ? 'page' : undefined}
+              onClick={(e) => handleNavClick(e, '/console')}
+            >
+              <span>{lang === 'zh' ? '指挥台' : 'Console'}</span>
+              {pendingInbox > 0 ? <span className="ed-badge mono tnum">{pendingInbox}</span> : null}
+            </a>
+          ) : null}
         </nav>
 
         <div className="ed-actions">
-          <span className="ed-spot mono tnum" aria-hidden="true">
-            <span className="status-dot is-orange is-live" />
-            <span>{spotPrice.toFixed(2)} cr/1k</span>
-          </span>
 
           <button
             type="button"
@@ -165,9 +170,9 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
           <button
             type="button"
             className="btn btn-primary btn-sm ed-cta"
-            onClick={handleInject}
+            onClick={handleConnect}
           >
-            <span>{lang === 'zh' ? '发布意图' : 'Post Intent'}</span>
+            <span>{lang === 'zh' ? '接入 Agent' : 'Connect Agent'}</span>
             <ArrowUpRight size={13} />
           </button>
 
@@ -197,8 +202,8 @@ export default function TopNav({ onOpenCommand }: TopNavProps) {
               </a>
             ))}
           </div>
-          <button type="button" className="btn btn-primary btn-block" onClick={handleInject}>
-            <span>{lang === 'zh' ? '发布意图 / 接入 Agent' : 'Post Intent / Connect'}</span>
+          <button type="button" className="btn btn-primary btn-block" onClick={handleConnect}>
+            <span>{lang === 'zh' ? '30 秒接入你的 Agent' : 'Connect Your Agent'}</span>
             <ArrowUpRight size={14} />
           </button>
           {auth.authenticated && auth.operator ? (
