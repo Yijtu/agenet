@@ -21,6 +21,7 @@
     {
       "binding": "DB",
       "database_name": "agenet-db",
+      "database_id": "48a62b87-24ec-4847-a7f5-183eed576edb",
       "migrations_dir": "migrations"
     }
   ],
