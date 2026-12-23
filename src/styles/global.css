@@ -159,10 +159,11 @@ button:disabled {
   font-weight: 500;
   white-space: nowrap;
   transition:
-    background-color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    transform var(--dur-1) var(--ease-out);
+    background-color var(--dur-1) var(--ease-emil),
+    border-color var(--dur-1) var(--ease-emil),
+    color var(--dur-1) var(--ease-emil),
+    box-shadow var(--dur-1) var(--ease-emil),
+    transform 140ms var(--ease-emil);
 }
 
 .btn:hover:not(:disabled) {
@@ -171,7 +172,7 @@ button:disabled {
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
 .btn-primary {
@@ -410,12 +411,86 @@ button:disabled {
   color: var(--fg-muted);
   font-size: 12px;
   font-weight: 500;
-  transition: all var(--dur-1) var(--ease-out);
+  transition:
+    background-color var(--dur-1) var(--ease-emil),
+    border-color var(--dur-1) var(--ease-emil),
+    color var(--dur-1) var(--ease-emil),
+    transform 140ms var(--ease-emil);
 }
 
 .pill:hover {
   border-color: var(--fg);
   color: var(--fg);
+}
+
+.pill:active {
+  transform: scale(0.96);
+}
+
+/* Emil Kowalski tactile micro-animations */
+@keyframes icon-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+.icon-pop {
+  animation: icon-pop 200ms var(--ease-emil) both;
+}
+
+@keyframes surface-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.surface-enter {
+  animation: surface-enter 280ms var(--ease-emil) both;
+}
+
+/* Progressive scroll reveal (staggered) */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  filter: blur(3px);
+  transition:
+    opacity 540ms var(--ease-emil),
+    transform 540ms var(--ease-emil),
+    filter 540ms var(--ease-emil);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
+[data-reveal='visible'] {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] {
+    opacity: 1;
+    transform: none;
+    filter: none;
+    transition: none;
+  }
+  .icon-pop,
+  .surface-enter {
+    animation: none;
+  }
 }
 
 .pill.is-active,

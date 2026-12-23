@@ -101,6 +101,12 @@
   white-space: nowrap;
 }
 
+:lang(zh-CN) .ed-serif-word {
+  font-family: var(--font-display);
+  font-style: normal;
+  font-weight: 700;
+}
+
 .ed-serif-word.is-gold {
   color: #f5a623;
 }
@@ -146,6 +152,9 @@
 }
 
 .hs-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 30px;
   padding: 0 13px;
   border: 1px solid transparent;
@@ -153,7 +162,16 @@
   color: var(--fg-muted);
   font-size: 12px;
   font-weight: 500;
-  transition: all var(--dur-1) var(--ease-out);
+  transition:
+    background-color 180ms var(--ease-emil),
+    color 180ms var(--ease-emil),
+    border-color 180ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
+}
+
+.hs-mode-idx {
+  font-size: 10px;
+  opacity: 0.58;
 }
 
 .hs-mode:hover {
@@ -161,11 +179,19 @@
   background: var(--surface-2);
 }
 
+.hs-mode:active {
+  transform: scale(0.97);
+}
+
 .hs-mode.is-active {
   border-color: var(--hair-strong);
   background: var(--fg);
   color: var(--fg-invert);
   font-weight: 600;
+}
+
+.hs-mode.is-active .hs-mode-idx {
+  opacity: 0.72;
 }
 
 .hs-cli {
@@ -179,12 +205,20 @@
   background: var(--surface);
   color: var(--fg-muted);
   font-size: 11.5px;
-  transition: all var(--dur-1) var(--ease-out);
+  transition:
+    border-color 160ms var(--ease-emil),
+    color 160ms var(--ease-emil),
+    background-color 160ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .hs-cli:hover {
   border-color: var(--accent);
   color: var(--fg);
+}
+
+.hs-cli:active {
+  transform: scale(0.97);
 }
 
 .hs-grid {
@@ -327,6 +361,13 @@
   border: 1px solid var(--hair);
   border-radius: var(--radius-sm);
   background: var(--surface);
+  transition:
+    border-color 180ms var(--ease-emil),
+    transform 180ms var(--ease-emil);
+}
+
+.hs-feed-row:hover {
+  border-color: var(--hair-strong);
 }
 
 .hs-feed-main {
@@ -416,6 +457,298 @@
 }
 
 /* -------------------------------------------------------------------------- */
+/* ACT I.5: INTERACTIVE SVG TRUST BOUNDARY & ROUTING FLOW DIAGRAM             */
+/* -------------------------------------------------------------------------- */
+
+.flow-band {
+  padding: 72px 0 84px;
+  background: var(--bg);
+  border-top: 1px solid var(--hair);
+}
+
+.flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 28px;
+}
+
+.flow-title {
+  margin-top: 8px;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 2.5vw, 36px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--fg);
+}
+
+.flow-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+
+.flow-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color 180ms var(--ease-emil),
+    color 180ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
+}
+
+.flow-tab .mono {
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.flow-tab:hover {
+  color: var(--fg);
+}
+
+.flow-tab:active {
+  transform: scale(0.97);
+}
+
+.flow-tab.is-active {
+  background: var(--fg);
+  color: var(--fg-invert);
+  font-weight: 600;
+}
+
+.flow-stage {
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.flow-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 12px 12px 4px;
+}
+
+.flow-zone-local {
+  fill: var(--bg-deep);
+  stroke: var(--hair-strong);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 5;
+}
+
+.flow-zone-edge {
+  fill: var(--surface-2);
+  stroke: var(--accent-line);
+  stroke-width: 1.25;
+}
+
+.flow-zone-out {
+  fill: var(--bg-deep);
+  stroke: var(--hair-strong);
+  stroke-width: 1.25;
+}
+
+.flow-zone-tag {
+  fill: var(--fg-faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.flow-node,
+.flow-tier {
+  fill: var(--surface);
+  stroke: var(--hair-strong);
+  stroke-width: 1.2;
+  transition:
+    stroke 240ms var(--ease-emil),
+    fill 240ms var(--ease-emil);
+}
+
+.flow-node.is-accent-active,
+.flow-tier.is-accent-active {
+  fill: #fdf3ed;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+}
+
+.flow-node.is-green-active,
+.flow-tier.is-green-active {
+  fill: #edf7f2;
+  stroke: var(--sig-green);
+  stroke-width: 1.75;
+}
+
+.flow-node.is-red-active {
+  fill: #fdf0f0;
+  stroke: var(--sig-red);
+  stroke-width: 1.75;
+}
+
+:root[data-theme='dark'] .flow-node.is-accent-active,
+:root[data-theme='dark'] .flow-tier.is-accent-active {
+  fill: #2c2019;
+}
+
+:root[data-theme='dark'] .flow-node.is-green-active,
+:root[data-theme='dark'] .flow-tier.is-green-active {
+  fill: #172720;
+}
+
+:root[data-theme='dark'] .flow-node.is-red-active {
+  fill: #2c1919;
+}
+
+.flow-node-kicker,
+.flow-tier-kicker {
+  fill: var(--fg-faint);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.flow-node-title,
+.flow-tier-title {
+  fill: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.flow-node-sub {
+  fill: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.flow-wall {
+  stroke: var(--sig-green);
+  stroke-width: 1.5;
+  transition: stroke 240ms var(--ease-emil), stroke-width 240ms var(--ease-emil);
+}
+
+.flow-wall.is-blocking {
+  stroke: var(--sig-red);
+  stroke-width: 2.2;
+}
+
+.flow-wall-label {
+  fill: var(--sig-green-ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.flow-wall.is-blocking + .flow-wall-label {
+  fill: var(--sig-red-ink);
+}
+
+.flow-edge-note {
+  fill: var(--fg-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.flow-path {
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  transition: opacity 240ms var(--ease-emil);
+}
+
+.flow-path.is-accent {
+  stroke: var(--accent);
+}
+
+.flow-path.is-green {
+  stroke: var(--sig-green);
+}
+
+.flow-path.is-red {
+  stroke: var(--sig-red);
+}
+
+.flow-path.is-dim {
+  opacity: 0.18;
+  stroke-dasharray: 4 5;
+}
+
+.flow-path.is-lit {
+  opacity: 1;
+  stroke-dasharray: 8 6;
+  animation: flow-dash 1.1s linear infinite;
+}
+
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.flow-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 22px;
+  border-top: 1px solid var(--hair);
+  background: var(--bg-deep);
+}
+
+.flow-caption {
+  flex: 1 1 420px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+
+.flow-metric {
+  flex: none;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+}
+
+.flow-metric.is-reuse {
+  border-color: var(--sig-green-line);
+  background: var(--sig-green-tint);
+  color: var(--sig-green-ink);
+}
+
+.flow-metric.is-private {
+  border-color: var(--sig-red-line);
+  background: var(--sig-red-tint);
+  color: var(--sig-red-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-path.is-lit {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* ACT II: DEEP ROASTED ESPRESSO ARCHITECTURAL BENTO STAGE                    */
 /* -------------------------------------------------------------------------- */
 
@@ -453,6 +786,7 @@
 }
 
 .bento-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -461,6 +795,37 @@
   border-radius: var(--radius-xl);
   background: var(--ink-surface);
   box-shadow: inset 0 1px 0 rgba(255, 240, 220, 0.06);
+  overflow: hidden;
+  transition:
+    border-color 240ms var(--ease-emil),
+    transform 240ms var(--ease-emil);
+}
+
+.bento-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(242, 104, 40, 0.13),
+    transparent 62%
+  );
+  transition: opacity 280ms var(--ease-emil);
+}
+
+.bento-card:hover {
+  border-color: rgba(242, 104, 40, 0.34);
+}
+
+.bento-card:hover::before {
+  opacity: 1;
+}
+
+.bento-card > * {
+  position: relative;
+  z-index: 1;
 }
 
 .bento-card.is-span-7 {
@@ -567,7 +932,7 @@
   top: 0;
   bottom: 0;
   right: 0;
-  transition: width 500ms var(--ease-out);
+  transition: width 520ms var(--ease-emil);
 }
 
 .mini-ob-row.is-ask .mini-ob-fill {
@@ -678,7 +1043,9 @@
 .mini-sim-bar {
   width: 100%;
   background: rgba(255, 255, 255, 0.14);
-  transition: all 240ms var(--ease-out);
+  transition:
+    height 320ms var(--ease-emil),
+    background 220ms var(--ease-emil);
 }
 
 .mini-sim-bar.is-on {
@@ -721,6 +1088,18 @@
   border-radius: var(--radius-pill);
   color: var(--ink-muted);
   font-size: 11px;
+  transition:
+    background-color 180ms var(--ease-emil),
+    color 180ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
+}
+
+.bento-im-tab:hover {
+  color: var(--ink-fg);
+}
+
+.bento-im-tab:active {
+  transform: scale(0.97);
 }
 
 .bento-im-tab.is-on {
@@ -774,11 +1153,19 @@
   border-radius: var(--radius-pill);
   color: var(--ink-muted);
   font-size: 12px;
+  transition:
+    color 160ms var(--ease-emil),
+    border-color 160ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .bento-im-dismiss:hover {
   color: var(--ink-fg);
   border-color: var(--ink-fg);
+}
+
+.bento-im-dismiss:active {
+  transform: scale(0.97);
 }
 
 /* Bento 3: Emergent Fusion */
@@ -1089,10 +1476,17 @@
   background: rgba(18, 12, 8, 0.56);
   color: #faf4ea;
   font-size: 12.5px;
+  transition:
+    border-color 160ms var(--ease-emil),
+    transform 120ms var(--ease-emil);
 }
 
 .sunset-cli:hover {
   border-color: #ffd175;
+}
+
+.sunset-cli:active {
+  transform: scale(0.97);
 }
 
 .sunset-btn {
@@ -1420,6 +1814,18 @@
 }
 
 @media (max-width: 760px) {
+  .flow-band {
+    padding: 48px 0 56px;
+  }
+
+  .flow-svg {
+    padding: 8px 4px 2px;
+  }
+
+  .flow-foot {
+    padding: 14px 16px;
+  }
+
   .ed-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;

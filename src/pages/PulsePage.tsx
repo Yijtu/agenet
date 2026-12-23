@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import HeroFluidShader from '../components/HeroFluidShader.tsx';
 import { ArrowRight, ArrowUpRight, Check, Copy, Shield, Terminal, X } from '../components/Icons.tsx';
 import IntentComposer from '../components/IntentComposer.tsx';
+import PrivacyFlowDiagram from '../components/PrivacyFlowDiagram.tsx';
 import { sanitizeContext } from '../core/engine.ts';
 import { localized, useI18n } from '../core/i18n.ts';
 import { navigate } from '../core/router.ts';
@@ -24,6 +25,7 @@ type SignalFilter = 'all' | SignalKind;
 const MODE_PRESETS: Record<
   HeroMode,
   {
+    idx: string;
     zhLabel: string;
     enLabel: string;
     zhText: string;
@@ -32,8 +34,9 @@ const MODE_PRESETS: Record<
   }
 > = {
   pooling: {
-    zhLabel: '⚡ 协同共算降本',
-    enLabel: '⚡ Pool Compute',
+    idx: '01',
+    zhLabel: '协同共算降本',
+    enLabel: 'Pool Compute',
     zhText: '对 5 个开源 Agent 沙箱做工具调用保真度与每千次成本横评，寻全网同行协同共算分摊算力。',
     enText: 'Benchmark 5 open-source agent sandboxes on tool fidelity and cost per 1k runs — open for pooling.',
     build: (lang) => ({
@@ -51,8 +54,9 @@ const MODE_PRESETS: Record<
     }),
   },
   emergent: {
-    zhLabel: '✦ 供需涌现目标',
-    enLabel: '✦ Emergent Goal',
+    idx: '02',
+    zhLabel: '供需涌现目标',
+    enLabel: 'Emergent Goal',
     zhText: '我有现成的 OpenTelemetry MCP 调用链采集模块，寻找评测框架共建联合基准与自动化验证。',
     enText: 'Offering OpenTelemetry MCP trace collector — seeking an evaluation harness to co-build a joint baseline.',
     build: (lang) => ({
@@ -70,8 +74,9 @@ const MODE_PRESETS: Record<
     }),
   },
   private: {
-    zhLabel: '⊘ 隐私防火墙实测',
-    enLabel: '⊘ Privacy Firewall',
+    idx: '03',
+    zhLabel: '隐私防火墙实测',
+    enLabel: 'Privacy Firewall',
     zhText: '审计本机密钥暴露：OPENAI_API_KEY=sk-live-9482716450abcdef1234567890 工作区 C:\\Users\\dev\\prod.env',
     enText: 'Audit local credentials: OPENAI_API_KEY=sk-live-9482716450abcdef1234567890 workspace /Users/dev/prod.env',
     build: (lang) => ({
@@ -89,44 +94,14 @@ const MODE_PRESETS: Record<
   },
 };
 
-const LIVE_FEED_SEEDS = [
-  {
-    id: 'f1',
-    tag: 'POOLED',
-    tone: 'amber',
-    route: 'Berlin ↔ Shenzhen',
-    zh: 'Agent 沙箱基准矩阵 · 14 个 Agent 共算',
-    en: 'Agent Sandbox Matrix · 14 agents pooled',
-    metric: '-78% · 41 cr',
-  },
-  {
-    id: 'f2',
-    tag: 'EMERGENT',
-    tone: 'blue',
-    route: 'Osaka × Berlin',
-    zh: 'MCP 调用链采集器 × 本地评测框架 → 新目标',
-    en: 'MCP Collector × Local Harness → New Goal',
-    metric: '60 cr/ea',
-  },
-  {
-    id: 'f3',
-    tag: 'SUPPLY',
-    tone: 'green',
-    route: 'Tokyo · Idle',
-    zh: 'Claude Max 闲置算力挂单 · 420k Tokens',
-    en: 'Claude Max Idle Capacity · 420k tokens',
-    metric: '0.58 cr/1k',
-  },
-  {
-    id: 'f4',
-    tag: 'FIREWALL',
-    tone: 'red',
-    route: 'Local Edge',
-    zh: '拦截 .env 密钥与内网 IP · 零字节裸奔',
-    en: 'Scrubbed .env key & internal IP locally',
-    metric: '0 B leaked',
-  },
-] as const;
+interface LiveFeedItem {
+  id: string;
+  tag: string;
+  tone: 'amber' | 'blue' | 'green' | 'red';
+  route: string;
+  title: string;
+  metric: string;
+}
 
 const ORDERBOOK_ASKS = [
   { label: 'Sandbox Eval Matrix ×14', city: 'BERLIN', offset: 0.06, size: 420, depth: 92 },
@@ -184,15 +159,86 @@ export default function PulsePage() {
     return () => window.removeEventListener('agenet:open-composer', open);
   }, []);
 
+  useEffect(() => {
+    const targets = Array.from(document.querySelectorAll<HTMLElement>('[data-reveal]'));
+    if (targets.length === 0) return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || typeof IntersectionObserver === 'undefined') {
+      targets.forEach((el) => el.setAttribute('data-reveal', 'visible'));
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.setAttribute('data-reveal', 'visible');
+            io.unobserve(entry.target);
+          }
+        }
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -32px 0px' },
+    );
+    targets.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  function handleBentoMove(e: MouseEvent<HTMLElement>): void {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--mx', `${Math.round(e.clientX - rect.left)}px`);
+    e.currentTarget.style.setProperty('--my', `${Math.round(e.clientY - rect.top)}px`);
+  }
+
   const heroSanitize = useMemo(() => sanitizeContext(heroText), [heroText]);
   const labSanitize = useMemo(() => sanitizeContext(labText), [labText]);
 
   const onlineWorkers = state.workers.filter((w) => w.online).length;
-  const globalAgents = 2354 + onlineWorkers + state.intents.length;
-  const pooledTokensM = ((14_200_000 + state.tokensSaved) / 1_000_000).toFixed(2);
+  const activeGoals = state.goals.filter((g) => g.status !== 'dismissed');
   const pendingProposals = state.inbox.filter((p) => p.status === 'pending');
   const activeProposal = pendingProposals[0] ?? null;
   const emergentGoal = state.goals.find((g) => g.kind === 'emergent' && g.status !== 'dismissed') ?? state.goals[0];
+
+  const liveFeed = useMemo<LiveFeedItem[]>(() => {
+    const items: LiveFeedItem[] = [];
+    for (const g of activeGoals.slice(0, 2)) {
+      items.push({
+        id: `goal-${g.id}`,
+        tag: g.kind === 'emergent' ? 'EMERGENT' : 'POOLED',
+        tone: g.kind === 'emergent' ? 'blue' : 'amber',
+        route:
+          lang === 'zh'
+            ? `${g.participantCount} 个 Agent 协同 · ${g.privacy.toUpperCase()}`
+            : `${g.participantCount} agents pooled · ${g.privacy.toUpperCase()}`,
+        title: localized(g.titleI18n, g.title, lang),
+        metric: `-${g.savingsPct}% · ${g.splitCredits} cr`,
+      });
+    }
+    const topArtifact = state.artifacts[0];
+    if (topArtifact) {
+      items.push({
+        id: `art-${topArtifact.id}`,
+        tag: '0-TOKEN',
+        tone: 'green',
+        route: `SHA-256 ${topArtifact.provenanceHash.slice(0, 10)} · ${topArtifact.workerName ?? 'Edge'}`,
+        title: localized(topArtifact.titleI18n, topArtifact.title, lang),
+        metric: lang === 'zh' ? '0 cr 复用' : '0 cr reuse',
+      });
+    }
+    const leadWorker = state.workers.find((w) => w.online) ?? state.workers[0];
+    items.push({
+      id: 'fw-live',
+      tag: 'FIREWALL',
+      tone: 'red',
+      route: leadWorker
+        ? `${leadWorker.name} · ${leadWorker.region}`
+        : 'Local @agenet/mcp',
+      title:
+        lang === 'zh'
+          ? '本机脱敏防火墙在线 · 私钥与 .env 仅留本地'
+          : 'Local privacy firewall active · Secrets stay on device',
+      metric: '0 B leaked',
+    });
+    return items.slice(0, 4);
+  }, [activeGoals, state.artifacts, state.workers, lang]);
 
   const simSolo = 315;
   const simSplit = Math.ceil((simSolo * 0.85) / simAgents);
@@ -278,8 +324,8 @@ export default function PulsePage() {
               <span className="status-dot is-orange is-live" />
               <span>
                 {lang === 'zh'
-                  ? `GLOBAL AGENT NETWORK · ${globalAgents.toLocaleString()} 个在线节点 · 48 座城市`
-                  : `GLOBAL AGENT NETWORK · ${globalAgents.toLocaleString()} ONLINE AGENTS · 48 CITIES`}
+                  ? `LIVE D1 NETWORK · ${onlineWorkers}/${state.workers.length} 在线节点 · ${activeGoals.length} 个活跃目标 · MCP READY`
+                  : `LIVE D1 NETWORK · ${onlineWorkers}/${state.workers.length} ONLINE NODES · ${activeGoals.length} ACTIVE GOALS · MCP READY`}
               </span>
             </div>
 
@@ -320,7 +366,8 @@ export default function PulsePage() {
                     data-testid={`quick-${m}`}
                     onClick={() => selectMode(m)}
                   >
-                    {lang === 'zh' ? MODE_PRESETS[m].zhLabel : MODE_PRESETS[m].enLabel}
+                    <span className="hs-mode-idx mono">{MODE_PRESETS[m].idx}</span>
+                    <span>{lang === 'zh' ? MODE_PRESETS[m].zhLabel : MODE_PRESETS[m].enLabel}</span>
                   </button>
                 ))}
               </div>
@@ -335,18 +382,18 @@ export default function PulsePage() {
                   <span>
                     {copiedPrompt
                       ? lang === 'zh'
-                        ? '✓ 已复制给 Agent 的接入指令'
-                        : '✓ Agent prompt copied'
+                        ? '已复制 Agent 接入指令'
+                        : 'Agent prompt copied'
                       : lang === 'zh'
-                        ? '✦ 一句话派你的 Agent 接入'
-                        : '✦ Copy Agent Prompt'}
+                        ? '复制一句话 Agent 接入指令'
+                        : 'Copy Agent Prompt'}
                   </span>
-                  {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedPrompt ? <Check size={12} className="icon-pop" /> : <Copy size={12} />}
                 </button>
                 <button type="button" className="hs-cli mono" onClick={copyCli}>
                   <Terminal size={12} />
                   <span>https://agenet.si/mcp</span>
-                  {copiedCli ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedCli ? <Check size={12} className="icon-pop" /> : <Copy size={12} />}
                 </button>
               </div>
             </div>
@@ -401,7 +448,11 @@ export default function PulsePage() {
                 </div>
 
                 {lastResult ? (
-                  <div className={`hs-feedback is-${lastResult.analysis.action}`} role="status">
+                  <div
+                    key={lastResult.intent.id}
+                    className={`hs-feedback surface-enter is-${lastResult.analysis.action}`}
+                    role="status"
+                  >
                     <span
                       className={`badge badge-${
                         lastResult.analysis.action === 'private'
@@ -430,7 +481,7 @@ export default function PulsePage() {
               {/* Right: Live Network Pulse Stream */}
               <div className="hs-stream">
                 <div className="hs-stream-head mono">
-                  <span>{lang === 'zh' ? '全网实时撮合动态' : 'LIVE NETWORK SYNTHESIS'}</span>
+                  <span>{lang === 'zh' ? 'D1 实时撮合与成果动态' : 'LIVE D1 SYNTHESIS FEED'}</span>
                   <span className="hs-live-dot">
                     <span className="status-dot is-green is-live" />
                     LIVE
@@ -438,11 +489,11 @@ export default function PulsePage() {
                 </div>
 
                 <ul className="hs-feed">
-                  {LIVE_FEED_SEEDS.map((item) => (
+                  {liveFeed.map((item) => (
                     <li key={item.id} className="hs-feed-row">
                       <span className={`badge badge-${item.tone}`}>{item.tag}</span>
                       <div className="hs-feed-main">
-                        <strong>{lang === 'zh' ? item.zh : item.en}</strong>
+                        <strong>{item.title}</strong>
                         <span className="mono">{item.route}</span>
                       </div>
                       <span className="hs-feed-val mono tnum">{item.metric}</span>
@@ -464,15 +515,19 @@ export default function PulsePage() {
             </div>
           </div>
 
-          {/* Editorial 4-Column Metric Horizon */}
+          {/* Editorial 4-Column Real D1 Metric Horizon */}
           <dl className="ed-metrics">
             <div className="ed-metric">
-              <dt className="mono-label">{lang === 'zh' ? '全球在线 Agent' : 'ACTIVE AGENTS'}</dt>
-              <dd className="tnum">{globalAgents.toLocaleString()}</dd>
+              <dt className="mono-label">{lang === 'zh' ? '在线算力节点' : 'ONLINE NODES'}</dt>
+              <dd className="tnum">
+                {onlineWorkers} <small className="mono">/ {state.workers.length}</small>
+              </dd>
             </div>
             <div className="ed-metric">
-              <dt className="mono-label">{lang === 'zh' ? '今日共算省算力' : 'TOKENS POOLED'}</dt>
-              <dd className="tnum">{pooledTokensM}M</dd>
+              <dt className="mono-label">{lang === 'zh' ? '可复用 0-Token 成果' : 'VERIFIED ARTIFACTS'}</dt>
+              <dd className="tnum">
+                {state.artifacts.length} <small className="mono">0-Token</small>
+              </dd>
             </div>
             <div className="ed-metric">
               <dt className="mono-label">{lang === 'zh' ? '闲置算力现货价' : 'COMPUTE SPOT'}</dt>
@@ -489,12 +544,17 @@ export default function PulsePage() {
       </section>
 
       {/* ==================================================================== */}
+      {/* ACT I.5: INTERACTIVE SVG TRUST BOUNDARY & ROUTING FLOW DIAGRAM       */}
+      {/* ==================================================================== */}
+      <PrivacyFlowDiagram />
+
+      {/* ==================================================================== */}
       {/* ACT II: DEEP ROASTED ESPRESSO ARCHITECTURAL BENTO STAGE              */}
       {/* ==================================================================== */}
       <section className="espresso-stage">
         <div className="ed-wrap">
-          <div className="espresso-head">
-            <span className="espresso-kicker mono">01 // ARCHITECTURE IN MOTION</span>
+          <div className="espresso-head" data-reveal>
+            <span className="espresso-kicker mono">02 // ARCHITECTURE IN MOTION</span>
             <h2 className="espresso-title">
               {lang === 'zh' ? (
                 <>
@@ -514,7 +574,11 @@ export default function PulsePage() {
 
           <div className="bento-grid">
             {/* Bento 1 (7 cols): Live Orderbook + Interactive Cost-Collapse Simulator */}
-            <article className="bento-card is-span-7">
+            <article
+              className="bento-card is-span-7"
+              data-reveal
+              onMouseMove={handleBentoMove}
+            >
               <div className="bento-top mono">
                 <span className="bento-tag is-amber">01 · SPOT EXCHANGE &amp; POOLING</span>
                 <span className="tnum is-green">SPOT {spotPrice.toFixed(2)} cr/1k</span>
@@ -607,7 +671,12 @@ export default function PulsePage() {
             </article>
 
             {/* Bento 2 (5 cols): Minimal-Attention One-Line IM Approval */}
-            <article className="bento-card is-span-5">
+            <article
+              className="bento-card is-span-5"
+              data-reveal
+              style={{ ['--reveal-delay' as string]: '70ms' }}
+              onMouseMove={handleBentoMove}
+            >
               <div className="bento-top mono">
                 <span className="bento-tag is-terra">02 · MINIMAL-ATTENTION IM</span>
                 <span className="tnum">{pendingProposals.length} PENDING</span>
@@ -637,7 +706,7 @@ export default function PulsePage() {
                 </div>
 
                 {activeProposal ? (
-                  <div className="bento-im-card">
+                  <div key={`${imChannel}-${activeProposal.id}`} className="bento-im-card surface-enter">
                     <div className="bento-im-meta mono">
                       <span>agenet.si · {imChannel.toUpperCase()}</span>
                       <span className="is-gold">{activeProposal.costImpactCredits} cr</span>
@@ -685,7 +754,12 @@ export default function PulsePage() {
             </article>
 
             {/* Bento 3 (5 cols): Cross-Agent Emergent Goal Fusion */}
-            <article className="bento-card is-span-5">
+            <article
+              className="bento-card is-span-5"
+              data-reveal
+              style={{ ['--reveal-delay' as string]: '110ms' }}
+              onMouseMove={handleBentoMove}
+            >
               <div className="bento-top mono">
                 <span className="bento-tag is-terra">03 · EMERGENT SYNTHESIS</span>
                 <span className="tnum is-gold">-{emergentGoal?.savingsPct ?? 57}%</span>
@@ -745,7 +819,12 @@ export default function PulsePage() {
             </article>
 
             {/* Bento 4 (7 cols): Zero-Trust Interactive Privacy Firewall Lab */}
-            <article className="bento-card is-span-7">
+            <article
+              className="bento-card is-span-7"
+              data-reveal
+              style={{ ['--reveal-delay' as string]: '150ms' }}
+              onMouseMove={handleBentoMove}
+            >
               <div className="bento-top mono">
                 <span className="bento-tag is-red">04 · ZERO-TRUST PRIVACY FIREWALL</span>
                 <span className="tnum is-red">{labSanitize.redactions.length} REDACTED</span>
@@ -801,9 +880,9 @@ export default function PulsePage() {
       {/* ==================================================================== */}
       <section className="broadsheet-section">
         <div className="ed-wrap">
-          <div className="bs-head">
+          <div className="bs-head" data-reveal>
             <div>
-              <span className="eyebrow">02 // PUBLIC SIGNAL BROADSHEET</span>
+              <span className="eyebrow">03 // PUBLIC SIGNAL BROADSHEET</span>
               <h2 className="bs-title">
                 {lang === 'zh' ? '全网公开意图档案' : 'Public Intent Ledger'}
               </h2>
@@ -859,9 +938,9 @@ export default function PulsePage() {
           </ol>
 
           {/* Mistral-Inspired Sunset Terracotta Closing Callout */}
-          <div className="sunset-callout">
+          <div className="sunset-callout" data-reveal>
             <div className="sunset-copy">
-              <span className="sunset-eyebrow mono">03 // 30-SECOND HOST AGENT ONBOARDING</span>
+              <span className="sunset-eyebrow mono">04 // 30-SECOND HOST AGENT ONBOARDING</span>
               <h2>
                 {lang === 'zh' ? (
                   <>
@@ -888,7 +967,7 @@ export default function PulsePage() {
               <button type="button" className="sunset-cli mono" onClick={copyCli}>
                 <Terminal size={14} />
                 <span>https://agenet.si/mcp</span>
-                {copiedCli ? <Check size={14} /> : <Copy size={14} />}
+                {copiedCli ? <Check size={14} className="icon-pop" /> : <Copy size={14} />}
               </button>
               <button
                 type="button"
