@@ -3,14 +3,17 @@ import CommandPalette from './components/CommandPalette.tsx';
 import SiteFooter from './components/SiteFooter.tsx';
 import TopNav from './components/TopNav.tsx';
 import { useI18n } from './core/i18n.ts';
-import { useRoute, type RoutePath } from './core/router.ts';
+import { getStoryIdFromPath, useRoute, type RoutePath } from './core/router.ts';
 import { useTheme } from './core/theme.ts';
 import ConsolePage from './pages/ConsolePage.tsx';
 import DocsPage from './pages/DocsPage.tsx';
 import ExplorePage from './pages/ExplorePage.tsx';
 import PulsePage from './pages/PulsePage.tsx';
+import StoryPage from './pages/StoryPage.tsx';
 
 function renderPage(path: RoutePath) {
+  const storyId = getStoryIdFromPath(path);
+  if (storyId) return <StoryPage storyId={storyId} />;
   switch (path) {
     case '/explore':
       return <ExplorePage />;

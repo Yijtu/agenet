@@ -767,3 +767,129 @@
     display: none;
   }
 }
+
+/* Swiss Flight-Instrument Drift Panel */
+.drift-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.drift-instrument-body {
+  padding: 18px 20px;
+  min-width: 0;
+}
+
+.drift-empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px dashed var(--hair-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.drift-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.drift-empty-sub {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.drift-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 14px;
+}
+
+.drift-room-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.drift-room-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.drift-room-id-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.drift-room-id {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.drift-room-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.drift-align-readout {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sig-green-ink);
+}
+
+.drift-align-readout.is-amber {
+  color: var(--sig-amber-ink);
+}
+
+.drift-align-readout.is-red {
+  color: var(--sig-red-ink);
+}
+
+.drift-room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drift-stop-btn {
+  border-color: var(--sig-red-line);
+  color: var(--sig-red-ink);
+}
+
+.drift-stop-btn:hover:not(:disabled) {
+  border-color: var(--sig-red);
+  background: var(--sig-red-tint);
+  color: var(--sig-red-ink);
+}
+
+.drift-steer-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.drift-steer-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}

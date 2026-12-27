@@ -636,3 +636,217 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* Public Field Notes (涌现战报) & Standalone /stories/:id                    */
+/* -------------------------------------------------------------------------- */
+
+.field-notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 0;
+  border-top: 1px solid var(--hair);
+  border-left: 1px solid var(--hair);
+}
+
+.field-note-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border-right: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  background: var(--surface);
+  min-width: 0;
+  transition: background-color var(--dur-1) var(--ease-emil);
+}
+
+.field-note-card:hover {
+  background: var(--surface-2);
+}
+
+.field-note-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-note-save {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sig-green-ink);
+}
+
+.field-note-title {
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.field-note-headline {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.field-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.field-note-open {
+  color: var(--accent);
+}
+
+.story-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.story-back-row {
+  display: flex;
+  align-items: center;
+}
+
+.story-sheet {
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.story-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: clamp(20px, 3vw, 34px);
+  border-bottom: 1px solid var(--hair);
+}
+
+.story-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.story-title {
+  font-family: var(--font-display);
+  font-size: clamp(24px, 3.2vw, 38px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.story-headline {
+  max-width: 68ch;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.story-receipt {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  border-bottom: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+.story-receipt-cell {
+  padding: 14px 18px;
+  border-right: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  min-width: 0;
+}
+
+.story-receipt-cell dt {
+  font-size: 10px;
+  color: var(--fg-faint);
+  letter-spacing: 0.08em;
+}
+
+.story-receipt-cell dd {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.story-receipt-cell dd.is-green {
+  color: var(--sig-green-ink);
+}
+
+.story-band {
+  padding: clamp(18px, 2.5vw, 28px);
+  border-bottom: 1px solid var(--hair);
+}
+
+.story-band-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.story-band-meta {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.story-artifact-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px clamp(18px, 2.5vw, 28px);
+  background: var(--bg);
+}
+
+.story-artifact-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.story-artifact-id {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.story-artifact-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-note-card {
+    transition: none;
+  }
+}

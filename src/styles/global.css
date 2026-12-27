@@ -597,3 +597,120 @@ button:disabled {
   background: var(--hair-strong);
   border-radius: 999px;
 }
+
+/* Shared 1px Hairline Drift & Convergence Sparkline */
+.drift-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drift-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+}
+
+.drift-grid {
+  stroke: var(--hair);
+  stroke-width: 1;
+}
+
+.drift-thresh {
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.drift-thresh.is-amber {
+  stroke: var(--sig-amber);
+  opacity: 0.55;
+}
+
+.drift-thresh.is-red {
+  stroke: var(--sig-red);
+  opacity: 0.55;
+}
+
+.drift-axis {
+  fill: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drift-axis.is-amber {
+  fill: var(--sig-amber-ink);
+}
+
+.drift-axis.is-red {
+  fill: var(--sig-red-ink);
+}
+
+.drift-empty-label {
+  fill: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.drift-line {
+  stroke: var(--fg);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.drift-dot-group {
+  cursor: pointer;
+  outline: none;
+}
+
+.drift-dot-group:focus-visible .drift-dot {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.drift-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.drift-callout {
+  padding: 9px 12px;
+  border: 1px solid var(--hair);
+  border-left: 2px solid var(--sig-green);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.drift-callout.is-amber {
+  border-left-color: var(--sig-amber);
+}
+
+.drift-callout.is-red {
+  border-left-color: var(--sig-red);
+}
+
+.drift-callout-tag {
+  display: inline-block;
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.drift-callout-recap {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
