@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ConsoleAgentControls from '../components/console/ConsoleAgentControls.tsx';
 import ConsoleBoundDevices from '../components/console/ConsoleBoundDevices.tsx';
 import ConsoleWebhookConfig from '../components/console/ConsoleWebhookConfig.tsx';
+import DriftInstrument from '../components/console/DriftInstrument.tsx';
 import { CONSOLE_COPY, fillTemplate, type ConsoleCopy } from '../components/console/ConsoleCopy.ts';
 import ConsoleImPreview from '../components/console/ConsoleImPreview.tsx';
 import ConsoleInbox from '../components/console/ConsoleInbox.tsx';
@@ -198,6 +199,9 @@ export default function ConsolePage() {
           onDismiss={handleDismiss}
         />
       </div>
+
+      {/* Active Collaboration Rooms: Swiss Flight-Instrument Drift Trajectory */}
+      <DriftInstrument />
 
       {/* Bound Local Agent Devices (Ed25519) & IM Approval Webhooks */}
       <ConsoleBoundDevices />

@@ -12,9 +12,21 @@
 
 import { useSyncExternalStore } from 'react';
 
-export type RoutePath = '/' | '/explore' | '/console' | '/docs';
+export type RoutePath = '/' | '/explore' | '/console' | '/docs' | `/stories/${string}`;
 
 export const ROUTES: readonly RoutePath[] = ['/', '/explore', '/console', '/docs'];
+
+/** Extract the decoded story id from a `/stories/:id` route, or null. */
+export function getStoryIdFromPath(path: string): string | null {
+  if (!path.startsWith('/stories/')) return null;
+  const raw = path.slice('/stories/'.length).trim();
+  if (!raw || raw.includes('/')) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 
 export interface RouteState {
   path: RoutePath;
@@ -51,7 +63,7 @@ function getWindow(): WindowLike | null {
 /* Store                                                                      */
 /* -------------------------------------------------------------------------- */
 
-/** Normalise any path-like string into one of the four known routes. */
+/** Normalise any path-like string into one of the known routes. */
 function normalizePath(raw: string): RoutePath {
   if (typeof raw !== 'string') return '/';
   const pathPart = raw.split(/[?#]/, 1)[0] ?? '/';
@@ -60,6 +72,10 @@ function normalizePath(raw: string): RoutePath {
   const lowered = trimmed.toLowerCase();
   for (const route of ROUTES) {
     if (route === lowered) return route;
+  }
+  if (lowered.startsWith('/stories/')) {
+    const id = trimmed.slice('/stories/'.length);
+    if (id.length > 0 && !id.includes('/')) return `/stories/${id}`;
   }
   return '/';
 }

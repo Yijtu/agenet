@@ -110,6 +110,7 @@ import {
   revealArtifactInDb,
   submitVerificationVerdictInDb,
 } from './verification.ts';
+import { handleGetStory, handleListStories } from './stories.ts';
 import type { WorkersAiBinding } from './semantic.ts';
 import type {
   AgentDevice,
@@ -2000,6 +2001,10 @@ async function routeApi(
       if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
       return handleNetwork(request, env);
     }
+    case '/api/stories': {
+      if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+      return handleListStories(env.DB, (b) => jsonResponse(b));
+    }
     case '/api/auth/github': {
       if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
       return handleGithubOAuthStart(request, env, (s, c, m) => errorResponse(s, c, m));
@@ -2533,6 +2538,16 @@ async function routeApi(
         return handleRevokeDevice(
           request,
           decodeURIComponent(deviceDeleteMatch[1]),
+          env.DB,
+          (b) => jsonResponse(b),
+          (s, c, m) => errorResponse(s, c, m),
+        );
+      }
+      const storyMatch = /^\/api\/stories\/([^/]+)$/.exec(pathname);
+      if (storyMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        return handleGetStory(
+          decodeURIComponent(storyMatch[1]),
           env.DB,
           (b) => jsonResponse(b),
           (s, c, m) => errorResponse(s, c, m),

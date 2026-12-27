@@ -6,13 +6,16 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import DriftSparkline from '../components/DriftSparkline.tsx';
 import ArtifactDrawer from '../components/explore/ArtifactDrawer.tsx';
 import ArtifactRow from '../components/explore/ArtifactRow.tsx';
 import { COPY, fill, formatCredits, type ExploreCopy } from '../components/explore/copy.ts';
 import GoalCard from '../components/explore/GoalCard.tsx';
+import { ArrowUpRight } from '../components/Icons.tsx';
 import { useI18n } from '../core/i18n.ts';
+import { navigate } from '../core/router.ts';
 import { dispatchGoal, getNetworkState, joinPool, useNetworkState } from '../core/store.ts';
-import type { SynthesizedGoal } from '../core/types.ts';
+import type { FieldNoteStory, SynthesizedGoal } from '../core/types.ts';
 import '../styles/explore.css';
 
 type TabId = 'all' | 'pooling' | 'emergent' | 'artifacts';
@@ -39,9 +42,30 @@ export default function ExplorePage() {
 
   const [tab, setTab] = useState<TabId>('all');
   const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
+  const [stories, setStories] = useState<FieldNoteStory[]>([]);
+  const [storiesLoaded, setStoriesLoaded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/stories')
+      .then(async (res) => {
+        if (!active || !res.ok) return;
+        const data = (await res.json()) as { stories?: FieldNoteStory[] };
+        if (active && Array.isArray(data.stories)) setStories(data.stories);
+      })
+      .catch(() => {
+        /* Keep empty state cleanly on network failure */
+      })
+      .finally(() => {
+        if (active) setStoriesLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const { activeGoals, pooledGoals, emergentGoals, artifacts } = useMemo(() => {
     const active = state.goals.filter(
@@ -268,6 +292,86 @@ export default function ExplorePage() {
             </div>
           </section>
         ) : null}
+
+        <section className="ex-section" aria-labelledby="explore-stories-title">
+          <div className="ex-section-head">
+            <h2 id="explore-stories-title" className="ex-section-title">
+              <span className="mono ex-idx">03</span>
+              <span>
+                {lang === 'zh' ? '公开涌现战报（Field Notes）' : 'Public Field Notes'}
+              </span>
+            </h2>
+            <span className="mono ex-meta tnum">
+              {stories.length} {lang === 'zh' ? '篇已验证战报' : 'verified'}
+            </span>
+          </div>
+
+          {stories.length === 0 ? (
+            <div className="panel empty-state field-notes-empty">
+              <p className="empty-state-title">
+                {storiesLoaded
+                  ? lang === 'zh'
+                    ? '暂无公开涌现战报'
+                    : 'No public Field Notes yet'
+                  : lang === 'zh'
+                    ? '正在加载公开涌现战报…'
+                    : 'Loading public Field Notes…'}
+              </p>
+              <p>
+                {lang === 'zh'
+                  ? '仅展示 D1 中真实完成的公开/脱敏验证目标，不填充演示假数据。'
+                  : 'Displays real verified public/sanitized goals from D1 only — zero synthetic entries.'}
+              </p>
+            </div>
+          ) : (
+            <div className="field-notes-grid">
+              {stories.map((story) => (
+                <a
+                  key={story.id}
+                  href={`/stories/${encodeURIComponent(story.id)}`}
+                  className="field-note-card"
+                  onClick={(e) => {
+                    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                    e.preventDefault();
+                    navigate(`/stories/${encodeURIComponent(story.id)}`);
+                  }}
+                >
+                  <div className="field-note-top">
+                    <span
+                      className={`badge ${
+                        story.kind === 'emergent' ? 'badge-emergent' : 'badge-pooled'
+                      }`}
+                    >
+                      {lang === 'zh'
+                        ? story.kind === 'emergent'
+                          ? '涌现'
+                          : '共算'
+                        : story.kind}
+                    </span>
+                    <span className="mono tnum field-note-save">-{story.savingsPct}%</span>
+                  </div>
+                  <h3 className="field-note-title">
+                    {lang === 'zh' ? story.titleZh : story.title}
+                  </h3>
+                  <p className="field-note-headline">
+                    {lang === 'zh' ? story.headlineZh : story.headline}
+                  </p>
+                  <DriftSparkline points={story.driftSeries} lang={lang} compact />
+                  <div className="field-note-foot mono tnum">
+                    <span>
+                      {story.participantCount} {lang === 'zh' ? '节点' : 'agents'} ·{' '}
+                      {formatCredits(story.soloCostCredits, lang)} →{' '}
+                      {formatCredits(story.splitCredits, lang)} cr
+                    </span>
+                    <span className="field-note-open">
+                      <ArrowUpRight size={13} />
+                    </span>
+                  </div>
+                </a>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       {openArtifact ? <ArtifactDrawer artifact={openArtifact} onClose={closeArtifact} /> : null}

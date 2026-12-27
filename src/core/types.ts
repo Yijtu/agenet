@@ -356,3 +356,32 @@ export interface AuthSession {
   operator: Operator | null;
   devices: AgentDevice[];
 }
+
+/* -------------------------------------------------------------------------- */
+/* V2 Public Field Notes (Verified Emergence Stories)                         */
+/* -------------------------------------------------------------------------- */
+
+export interface FieldNoteDriftPoint {
+  turn: number;
+  alignmentPct: number;
+  level: 'GREEN' | 'AMBER' | 'RED';
+  recap: string;
+}
+
+export interface FieldNoteStory {
+  id: string;
+  goalId: string;
+  kind: GoalKind;
+  title: string;
+  titleZh: string;
+  headline: string;
+  headlineZh: string;
+  participantCount: number;
+  savingsPct: number;
+  soloCostCredits: number;
+  splitCredits: number;
+  artifactId: string | null;
+  provenanceHash: string | null;
+  driftSeries: FieldNoteDriftPoint[];
+  createdAt: string;
+}
