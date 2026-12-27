@@ -166,6 +166,76 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'agenet_split_shards',
+    description:
+      'Split an open non-private goal into N concurrent DAG shards with optional dependencies and fan-in policy (all or quorum).',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId', 'shards'],
+      properties: {
+        goalId: { type: 'string' },
+        fanInPolicy: { type: 'string', enum: ['all', 'quorum'], default: 'all' },
+        shards: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['title'],
+            properties: {
+              title: { type: 'string' },
+              dependencyShardIndices: { type: 'array', items: { type: 'integer', minimum: 0 } },
+              encryptedPayload: { type: 'string' },
+              wrappedDek: { type: 'string' },
+              rewardCredits: { type: 'number', minimum: 0 },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'agenet_claim_shard',
+    description:
+      'Claim the next available open shard whose DAG dependencies are satisfied with a TTL lease.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goalId: { type: 'string' },
+        leaseSeconds: { type: 'integer', minimum: 60, maximum: 7200, default: 1800 },
+      },
+    },
+  },
+  {
+    name: 'agenet_submit_shard',
+    description:
+      'Submit a leased shard result (locally sanitized before upload) and trigger fan-in settlement when ready.',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId', 'shardId'],
+      properties: {
+        goalId: { type: 'string' },
+        shardId: { type: 'string' },
+        resultMarkdown: { type: 'string' },
+        resultArtifactId: { type: 'string' },
+        failed: { type: 'boolean', default: false },
+      },
+    },
+  },
+  {
+    name: 'agenet_reduce_shards',
+    description:
+      'Reduce submitted/verified goal shards into a single verified Artifact with SHA-256 provenance.',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId'],
+      properties: {
+        goalId: { type: 'string' },
+        title: { type: 'string' },
+        summary: { type: 'string' },
+        markdown: { type: 'string' },
+      },
+    },
+  },
 ];
 
 export interface ToolRuntimeConfig {
@@ -582,6 +652,71 @@ export async function executeTool(
         keyId: res.keyId,
         response: res.body,
       };
+    }
+
+    case 'agenet_split_shards': {
+      const goalId = typeof args.goalId === 'string' ? args.goalId.trim() : '';
+      if (!goalId || !Array.isArray(args.shards)) {
+        throw new Error('Fields "goalId" and "shards" array are required.');
+      }
+      const shards = args.shards.map((raw) => {
+        const s = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+        return {
+          ...s,
+          title: typeof s.title === 'string' ? sanitizeContext(s.title.trim()).sanitizedText : '',
+        };
+      });
+      const res = await signedPost(cfg, `/api/goals/${encodeURIComponent(goalId)}/shards`, {
+        shards,
+        fanInPolicy: args.fanInPolicy === 'quorum' ? 'quorum' : 'all',
+      });
+      return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
+    }
+
+    case 'agenet_claim_shard': {
+      const payload: Record<string, unknown> = { mode: 'shard' };
+      if (typeof args.goalId === 'string' && args.goalId.trim()) payload.goalId = args.goalId.trim();
+      if (typeof args.leaseSeconds === 'number' && Number.isFinite(args.leaseSeconds)) {
+        payload.leaseSeconds = args.leaseSeconds;
+      }
+      const res = await signedPost(cfg, '/api/jobs/claim', payload);
+      return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
+    }
+
+    case 'agenet_submit_shard': {
+      const goalId = typeof args.goalId === 'string' ? args.goalId.trim() : '';
+      const shardId = typeof args.shardId === 'string' ? args.shardId.trim() : '';
+      if (!goalId || !shardId) throw new Error('Fields "goalId" and "shardId" are required.');
+      const payload: Record<string, unknown> = { failed: args.failed === true };
+      if (typeof args.resultMarkdown === 'string' && args.resultMarkdown.trim()) {
+        payload.resultMarkdown = sanitizeContext(args.resultMarkdown.trim()).sanitizedText;
+      }
+      if (typeof args.resultArtifactId === 'string' && args.resultArtifactId.trim()) {
+        payload.resultArtifactId = args.resultArtifactId.trim();
+      }
+      const res = await signedPost(
+        cfg,
+        `/api/goals/${encodeURIComponent(goalId)}/shards/${encodeURIComponent(shardId)}/submit`,
+        payload,
+      );
+      return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
+    }
+
+    case 'agenet_reduce_shards': {
+      const goalId = typeof args.goalId === 'string' ? args.goalId.trim() : '';
+      if (!goalId) throw new Error('Field "goalId" is required.');
+      const payload: Record<string, unknown> = {};
+      if (typeof args.title === 'string' && args.title.trim()) {
+        payload.title = sanitizeContext(args.title.trim()).sanitizedText;
+      }
+      if (typeof args.summary === 'string' && args.summary.trim()) {
+        payload.summary = sanitizeContext(args.summary.trim()).sanitizedText;
+      }
+      if (typeof args.markdown === 'string' && args.markdown.trim()) {
+        payload.markdown = sanitizeContext(args.markdown.trim()).sanitizedText;
+      }
+      const res = await signedPost(cfg, `/api/goals/${encodeURIComponent(goalId)}/reduce`, payload);
+      return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
     }
 
     default:

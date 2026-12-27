@@ -38,6 +38,8 @@ export interface ClaimJobInput {
   capabilities?: string[];
   maxPrivacy?: 'public' | 'sanitized';
   leaseSeconds?: number;
+  /** Optional mode; `'shard'` is delegated to `claimNextShard` in `worker/shards.ts`. */
+  mode?: 'goal' | 'shard';
 }
 
 export type ClaimJobResult =
