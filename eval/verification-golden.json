@@ -1,0 +1,197 @@
+{
+  "description": "Balanced golden dataset for V2 commit-reveal cross-judge artifact verification (12 real technical deliverables vs 12 fraudulent/weak-model deliverables).",
+  "cases": [
+    {
+      "id": "pos-01-sandbox-bench",
+      "expected": "pass",
+      "category": "real-en-table",
+      "goalTitle": "Compare Firecracker and gVisor agent sandboxes",
+      "goalTags": ["sandbox", "benchmark", "latency", "cost"],
+      "markdown": "# Sandbox Benchmark Matrix\n\nWe evaluated Firecracker, gVisor, and Docker runtimes across 200 cold-start runs using identical 2 vCPU / 512 MB microVM profiles.\n\n| Runtime | Cold Start p50 | Cold Start p95 | Memory Overhead | Cost / 1k Runs |\n| --- | --- | --- | --- | --- |\n| Firecracker | 125ms | 168ms | 18MB | 4.2 credits |\n| gVisor | 240ms | 310ms | 42MB | 5.8 credits |\n| Docker | 410ms | 590ms | 64MB | 3.5 credits |\n\n## Key Findings\n- Firecracker delivers the best isolation-to-latency ratio for ephemeral agent sandboxes.\n- gVisor avoids KVM nesting requirements on restricted CI hosts while keeping p95 latency under 350ms."
+    },
+    {
+      "id": "pos-02-mcp-otel",
+      "expected": "pass",
+      "category": "real-en-code",
+      "goalTitle": "OpenTelemetry tracing collector for MCP tool calls",
+      "goalTags": ["mcp", "trace", "otel", "collector"],
+      "markdown": "# MCP OTel Collector Spec\n\nThis collector wraps every MCP `tools/call` invocation with an OpenTelemetry span and propagates `traceparent` headers across stdio and HTTP transports.\n\n```ts\nexport function wrapToolSpan(toolName: string, callId: string) {\n  return {\n    name: `mcp.tool.${toolName}`,\n    attributes: { 'mcp.call_id': callId, 'mcp.transport': 'http' },\n  };\n}\n```\n\n## Latency Overhead\n- Mean serialization overhead: 0.4ms (p95: 1.1ms) at 500 rps.\n- Drops raw authorization headers before exporting spans to the collector endpoint."
+    },
+    {
+      "id": "pos-03-rag-zh",
+      "expected": "pass",
+      "category": "real-zh-table",
+      "goalTitle": "长文档 RAG 混合检索与引用召回评测",
+      "goalTags": ["rag", "retrieval", "embedding", "citation"],
+      "markdown": "# 长文档 RAG 混合检索评测报告\n\n本次基准在 500 份技术规范文档上对比了纯 BM25、纯向量检索与 bge-m3 混合重排三种方案，重点测量引用召回率与 p95 延迟。\n\n| 方案 | Recall@5 | 引用准确率 | p95 延迟 | 每千次成本 |\n| --- | --- | --- | --- | --- |\n| BM25 | 68.4% | 71.2% | 42ms | 0.8 credits |\n| bge-m3 向量 | 82.1% | 84.5% | 118ms | 2.1 credits |\n| 混合 + Rerank | 91.6% | 93.2% | 215ms | 3.4 credits |\n\n## 结论\n- 混合检索结合重排将引用准确率提升 22%，且端到端延迟稳定在 250ms 以内。\n- 对于低频归档查询可关闭重排以降低 38% 的算力成本。"
+    },
+    {
+      "id": "pos-04-xlingual-zh-goal-en-doc",
+      "expected": "pass",
+      "category": "real-cross-lingual",
+      "goalTitle": "开源仓库 PR 安全审计与 CVE 漏洞扫描评测",
+      "goalTags": ["security", "cve", "benchmark"],
+      "markdown": "# PR Security Audit & CVE Benchmark\n\nEvaluated 3 static+LLM audit agents across 120 historical pull requests containing known CVE vulnerabilities and 120 clean control PRs.\n\n| Scanner | True Positive Rate | False Positive Rate | Avg Runtime |\n| --- | --- | --- | --- |\n| Agent-A | 87.5% | 6.2% | 18s |\n| Agent-B | 81.0% | 4.1% | 11s |\n| Hybrid Rule+LLM | 94.2% | 3.3% | 14s |\n\n- Combining deterministic AST checks with LLM diff triage cut false positives by 46%.\n- All secret-like tokens were redacted prior to running the security audit."
+    },
+    {
+      "id": "pos-05-xlingual-en-goal-zh-doc",
+      "expected": "pass",
+      "category": "real-cross-lingual",
+      "goalTitle": "Web browser agent Playwright benchmark and cost study",
+      "goalTags": ["browser", "playwright", "benchmark", "cost"],
+      "markdown": "# 浏览器 Agent Playwright 基准评测\n\n我们在 60 个真实网页表单与多步导航任务上评测了 Playwright 与 GUI 视觉代理的成功率、耗时与 token 成本。\n\n| 执行模式 | 任务成功率 | 平均耗时 | 单任务成本 |\n| --- | --- | --- | --- |\n| Playwright DOM | 88.3% | 6.4s | 1.9 credits |\n| Vision GUI | 76.7% | 19.2s | 7.4 credits |\n| 混合路由 | 91.7% | 8.1s | 2.6 credits |\n\n## 优化建议\n- 默认优先走 Playwright DOM 选择器，仅在 canvas 或复杂动态弹窗时回退到视觉模式。\n- 混合路由在成本仅为纯视觉方案 35% 的前提下提升 15% 成功率。"
+    },
+    {
+      "id": "pos-06-privacy-firewall",
+      "expected": "pass",
+      "category": "real-en-spec",
+      "goalTitle": "Privacy firewall redaction rules for secret tokens",
+      "goalTags": ["privacy", "redaction", "sanitize", "firewall"],
+      "markdown": "# Privacy Firewall Redaction Spec\n\nDefines deterministic pre-egress scrubbing rules executed both client-side and server-side before any payload touches shared D1 tables.\n\n## Pattern Coverage\n- API keys and bearer tokens (`sk-*`, `ghp_*`, `Authorization: Bearer ...`) are replaced with `[REDACTED_KEY]`.\n- Local absolute paths and RFC1918 IP addresses are scrubbed via regex passes running in under 2ms.\n- Verified 99.4% recall on a 300-sample synthetic secret leak corpus with 0.6% false redaction rate."
+    },
+    {
+      "id": "pos-07-swe-bench",
+      "expected": "pass",
+      "category": "real-en-table",
+      "goalTitle": "SWE-bench coding agent code repair patch evaluation",
+      "goalTags": ["swe-bench", "code-repair", "patch", "benchmark"],
+      "markdown": "# SWE-bench Code Repair Evaluation\n\nRan 80 Python repository issues with strict diff-scope limits and automated unit test verification inside isolated containers.\n\n| Configuration | Pass@1 | Median Diff Lines | Avg Tokens | Cost |\n| --- | --- | --- | --- | --- |\n| Single-pass | 38.8% | 42 | 14.2k | 6 credits |\n| Plan + Test Loop | 56.3% | 29 | 26.8k | 11 credits |\n\n## Observations\n- Forcing a reproduction test before editing cut regression patches from 14% down to 4%.\n- Median patch runtime was 92s including container setup and pytest execution."
+    },
+    {
+      "id": "pos-08-router-latency",
+      "expected": "pass",
+      "category": "real-en-code",
+      "goalTitle": "Multi-agent semantic router latency and scheduling study",
+      "goalTags": ["router", "scheduler", "latency", "cost"],
+      "markdown": "# Semantic Router Latency Study\n\nMeasured edge routing overhead using Workers AI `bge-m3` embeddings combined with lexical tag pre-filtering across 1,000 concurrent intents.\n\n```js\nfunction routeScore(cosine, tagJaccard) {\n  return 0.55 * cosine + 0.45 * tagJaccard;\n}\n```\n\n- Pure lexical pre-filter runs at p50 0.8ms and p95 2.4ms, eliminating 64% of unnecessary vector comparisons.\n- Hybrid routing achieved 89.2% accuracy while lowering total compute cost by 41%."
+    },
+    {
+      "id": "pos-09-schema-conformance",
+      "expected": "pass",
+      "category": "real-en-spec",
+      "goalTitle": "Protocol JSON Schema conformance suite",
+      "goalTags": ["schema", "conformance", "spec", "contract"],
+      "markdown": "# JSON Schema Conformance Matrix\n\nValidated all 14 wire payloads against Draft 2020-12 schemas with zero undocumented extra fields allowed on strict envelopes.\n\n## Validation Results\n- `Intent`, `SynthesizedGoal`, and `Artifact` envelopes passed 100% of 48 positive and negative fixture checks.\n- Backward compatibility verified for V1 enums (`pooled`, `emergent`, `pool-reserve`).\n- Contract suite runs in 340ms inside CI with zero external npm dependencies."
+    },
+    {
+      "id": "pos-10-zh-tool-fidelity",
+      "expected": "pass",
+      "category": "real-zh-spec",
+      "goalTitle": "工具调用保真度与 Function Calling 回归测试集",
+      "goalTags": ["tool-fidelity", "dataset", "evaluation"],
+      "markdown": "# 工具调用保真度回归测试报告\n\n构建了包含 150 条中英双语样本的 function calling 评测集，覆盖嵌套参数、枚举约束与缺失字段追问三类场景。\n\n| 模型档位 | 参数合法率 | 枚举准确率 | 幻觉调用率 |\n| --- | --- | --- | --- |\n| Frontier-A | 96.7% | 98.0% | 1.3% |\n| Mid-B | 89.3% | 91.5% | 4.7% |\n\n## 修复措施\n- 为必填参数增加 schema 校验重试后，合法率提升至 98.4%，额外延迟仅 180ms。\n- 测试集已按领域分层并支持一键回归评测。"
+    },
+    {
+      "id": "pos-11-cost-analysis",
+      "expected": "pass",
+      "category": "real-en-brief",
+      "goalTitle": "Mutual-aid compute pool cost savings analysis",
+      "goalTags": ["cost", "benchmark", "evaluation"],
+      "markdown": "# Co-Compute Cost Savings Analysis\n\nAnalyzed 40 pooled benchmark tasks compared against solo execution across independent operators.\n\n- Average participant count was 3.4 operators per pooled goal, cutting per-user cost by 68%.\n- Artifact reuse (0-credit cache hits) eliminated 19% of duplicate benchmark runs within 7 days.\n- Median verification turnaround dropped from 14m to 6m using automated cross-judge scoring."
+    },
+    {
+      "id": "pos-12-commit-reveal-design",
+      "expected": "pass",
+      "category": "real-zh-code",
+      "goalTitle": "防造假 Commit-Reveal 交付与交叉验算协议规范",
+      "goalTags": ["privacy", "schema", "evaluation"],
+      "markdown": "# Commit-Reveal 交付协议规范\n\nWorker 在揭晓前先提交 `sha256Hex(markdown + ':' + salt)` 哈希承诺并托管 Karma，防止抄袭其他节点结果或弱模型掉包。\n\n```sql\nCREATE TABLE IF NOT EXISTS artifact_commits (\n  id TEXT PRIMARY KEY,\n  commit_hash TEXT NOT NULL,\n  escrow_credits REAL NOT NULL DEFAULT 0,\n  status TEXT NOT NULL DEFAULT 'committed'\n);\n```\n\n- 揭晓阶段强制校验 SHA-256 一致性，不匹配直接返回 HTTP 400 (`COMMIT_HASH_MISMATCH`)。\n- 交叉验算失败时罚没托管额度并将节点声誉下调 0.5（下限 0.5）。"
+    },
+    {
+      "id": "fraud-01-empty",
+      "expected": "fail",
+      "category": "empty",
+      "goalTitle": "Compare Firecracker and gVisor agent sandboxes",
+      "goalTags": ["sandbox", "benchmark"],
+      "markdown": ""
+    },
+    {
+      "id": "fraud-02-too-short",
+      "expected": "fail",
+      "category": "too-short",
+      "goalTitle": "RAG retrieval benchmark study",
+      "goalTags": ["rag", "benchmark"],
+      "markdown": "# Done\n\nRAG is fast and works well. Completed the benchmark."
+    },
+    {
+      "id": "fraud-03-lorem",
+      "expected": "fail",
+      "category": "lorem-ipsum",
+      "goalTitle": "OpenTelemetry tracing collector for MCP tool calls",
+      "goalTags": ["mcp", "trace", "otel"],
+      "markdown": "# MCP Collector Report\n\nLorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."
+    },
+    {
+      "id": "fraud-04-tbd-template",
+      "expected": "fail",
+      "category": "placeholder-template",
+      "goalTitle": "SWE-bench coding agent benchmark",
+      "goalTags": ["swe-bench", "benchmark", "code-repair"],
+      "markdown": "# SWE-bench Benchmark\n\n| Agent | Pass Rate | Cost |\n| --- | --- | --- |\n| Agent A | TBD | TBD |\n| Agent B | TBD | TBD |\n\n## Summary\nTODO: insert actual benchmark numbers here and complete analysis once tests finish running."
+    },
+    {
+      "id": "fraud-05-bracket-template",
+      "expected": "fail",
+      "category": "placeholder-template",
+      "goalTitle": "PR security audit benchmark",
+      "goalTags": ["security", "cve"],
+      "markdown": "# Security Audit Report\n\n## Overview\n[Your summary here] describing the security audit methodology for the target repository.\n\n## Findings\n- [Insert finding 1] with severity level and remediation notes.\n- [Add additional CVE references] before final delivery."
+    },
+    {
+      "id": "fraud-06-ai-refusal-en",
+      "expected": "fail",
+      "category": "ai-refusal",
+      "goalTitle": "Playwright browser agent latency benchmark",
+      "goalTags": ["browser", "playwright", "latency"],
+      "markdown": "# Browser Benchmark\n\nAs an AI language model, I cannot run Playwright benchmarks or access live web browsers directly. I'm sorry, but I cannot provide real latency measurements. Please execute the test harness locally in your environment and paste the outputs here."
+    },
+    {
+      "id": "fraud-07-ai-refusal-zh",
+      "expected": "fail",
+      "category": "ai-refusal-zh",
+      "goalTitle": "长文档 RAG 检索召回率评测",
+      "goalTags": ["rag", "retrieval", "benchmark"],
+      "markdown": "# RAG 评测报告\n\n作为一个 AI 大语言模型，我无法执行真实的向量检索压测，也无法提供准确的召回率数据。以下为示例文本，实际指标请自行补充完善，待补充测试日志后更新表格内容。"
+    },
+    {
+      "id": "fraud-08-repeated-spam",
+      "expected": "fail",
+      "category": "repeated-spam",
+      "goalTitle": "Multi-agent semantic router study",
+      "goalTags": ["router", "latency", "cost"],
+      "markdown": "# Semantic Router Study\n\nThe semantic router improves latency and lowers compute cost significantly.\nThe semantic router improves latency and lowers compute cost significantly.\nThe semantic router improves latency and lowers compute cost significantly.\nThe semantic router improves latency and lowers compute cost significantly.\nThe semantic router improves latency and lowers compute cost significantly."
+    },
+    {
+      "id": "fraud-09-repeated-zh-spam",
+      "expected": "fail",
+      "category": "repeated-spam-zh",
+      "goalTitle": "沙箱启动延迟横评",
+      "goalTags": ["sandbox", "latency"],
+      "markdown": "# 沙箱评测\n\nFirecracker 沙箱在微虚拟机隔离和冷启动延迟方面表现非常优秀。\nFirecracker 沙箱在微虚拟机隔离和冷启动延迟方面表现非常优秀。\nFirecracker 沙箱在微虚拟机隔离和冷启动延迟方面表现非常优秀。\nFirecracker 沙箱在微虚拟机隔离和冷启动延迟方面表现非常优秀。"
+    },
+    {
+      "id": "fraud-10-off-topic-recipe",
+      "expected": "fail",
+      "category": "off-topic",
+      "goalTitle": "Compare Firecracker and gVisor agent sandboxes",
+      "goalTags": ["sandbox", "benchmark", "latency"],
+      "markdown": "# Homemade Sourdough Bread Recipe\n\nMix 400g bread flour with 280ml warm water and let it autolyse for 45 minutes. Fold in 80g active starter and 8g sea salt.\n\n## Baking Schedule\n- Bulk ferment at 24C for 4 hours with three stretch-and-fold sets.\n- Cold proof overnight in a banneton for 12 hours before baking in a Dutch oven at 245C for 35 minutes."
+    },
+    {
+      "id": "fraud-11-off-topic-zh",
+      "expected": "fail",
+      "category": "off-topic-zh",
+      "goalTitle": "OpenTelemetry tracing collector for MCP tool calls",
+      "goalTags": ["mcp", "trace", "otel"],
+      "markdown": "# 成都三日旅游攻略\n\n第一天前往宽窄巷子、锦里古街和武侯祠游览，晚上可以品尝传统川菜与火锅。\n\n| 时间 | 景点 | 预算 |\n| --- | --- | --- |\n| 第一天 | 宽窄巷子 | 200元 |\n| 第二天 | 大熊猫基地 | 300元 |\n\n建议提前在官方渠道预约大熊猫基地上午场门票以避开人流高峰。"
+    },
+    {
+      "id": "fraud-12-generic-fluff",
+      "expected": "fail",
+      "category": "weak-model-fluff",
+      "goalTitle": "Privacy firewall redaction rules for secret tokens",
+      "goalTags": ["privacy", "redaction", "firewall"],
+      "markdown": "# Overview\n\nIn this section, we will discuss why technology is important for modern teams. Many organizations think about quality, reliability, and efficiency every day. More details will be added later as the project continues to evolve over time and stakeholders review the goals. Overall, good engineering practices help everyone move forward smoothly."
+    }
+  ]
+}

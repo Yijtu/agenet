@@ -13,6 +13,7 @@
     "build:mcp": "tsc -p packages/mcp/tsconfig.json",
     "check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p packages/mcp/tsconfig.json",
     "eval:matching": "node --experimental-strip-types scripts/eval-matching.mjs",
+    "eval:verification": "node --experimental-strip-types scripts/eval-verification.mjs",
     "preview": "vite preview",
     "test": "python scripts/verify.py"
   },

@@ -94,6 +94,11 @@ import {
   handleTestWebhook,
   handleUpsertWebhook,
 } from './webhooks.ts';
+import {
+  commitArtifactInDb,
+  revealArtifactInDb,
+  submitVerificationVerdictInDb,
+} from './verification.ts';
 import type { WorkersAiBinding } from './semantic.ts';
 import type {
   AgentDevice,
@@ -278,6 +283,11 @@ const ERROR_RECOVERY_MAP: Record<string, ErrorRecoveryHint> = {
     action: 'poll_room_messages_http',
     endpoint: 'GET /api/rooms/:id/messages?afterSeq=0',
     hint: 'ROOM_DO Durable Object binding is not active in this runtime; poll the HTTP fallback endpoint instead.',
+  },
+  COMMIT_HASH_MISMATCH: {
+    action: 'reveal_exact_committed_payload',
+    endpoint: 'POST /api/artifacts/reveal',
+    hint: 'Submit the exact unmodified markdown and salt whose SHA-256 of `${markdown}:${salt}` equals the stored commitHash.',
   },
 };
 
@@ -2161,6 +2171,74 @@ async function routeApi(
     case '/api/artifacts': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
       return handleCreateArtifact(request, env);
+    }
+    case '/api/artifacts/commit': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const raw = await request.text();
+      const actorCheck = await resolveRequestActor(request, raw, env.DB);
+      if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+      const parsed = parseJsonObjectText(raw);
+      if (!parsed.ok) return parsed.response;
+      const b = parsed.body;
+      const workerDeviceId =
+        actorCheck.actor.agentDeviceId ||
+        (typeof b.workerDeviceId === 'string' ? b.workerDeviceId.trim() : '') ||
+        actorCheck.actor.operatorId ||
+        '';
+      const result = await commitArtifactInDb(env.DB, {
+        goalId: typeof b.goalId === 'string' ? b.goalId : undefined,
+        shardId: typeof b.shardId === 'string' ? b.shardId : undefined,
+        workerDeviceId,
+        operatorId: actorCheck.actor.operatorId,
+        commitHash: typeof b.commitHash === 'string' ? b.commitHash : undefined,
+        markdown: typeof b.markdown === 'string' ? b.markdown : undefined,
+        salt: typeof b.salt === 'string' ? b.salt : undefined,
+        saltHint: typeof b.saltHint === 'string' ? b.saltHint : undefined,
+        escrowCredits: typeof b.escrowCredits === 'number' ? b.escrowCredits : undefined,
+      });
+      if (!result.ok) return errorResponse(result.status, result.code, result.message);
+      return jsonResponse({ ...result, authMode: actorCheck.actor.mode }, 201);
+    }
+    case '/api/artifacts/reveal': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const raw = await request.text();
+      const actorCheck = await resolveRequestActor(request, raw, env.DB);
+      if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+      const parsed = parseJsonObjectText(raw);
+      if (!parsed.ok) return parsed.response;
+      const b = parsed.body;
+      const result = await revealArtifactInDb(env.DB, {
+        commitId: typeof b.commitId === 'string' ? b.commitId : '',
+        markdown: typeof b.markdown === 'string' ? b.markdown : '',
+        salt: typeof b.salt === 'string' ? b.salt : '',
+        goalTitle: typeof b.goalTitle === 'string' ? b.goalTitle : undefined,
+        goalTags: isStringArray(b.goalTags) ? b.goalTags : undefined,
+      });
+      if (!result.ok) return errorResponse(result.status, result.code, result.message);
+      return jsonResponse({ ...result, authMode: actorCheck.actor.mode });
+    }
+    case '/api/verification/verdicts': {
+      if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      const raw = await request.text();
+      const actorCheck = await resolveRequestActor(request, raw, env.DB);
+      if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+      const parsed = parseJsonObjectText(raw);
+      if (!parsed.ok) return parsed.response;
+      const b = parsed.body;
+      const result = await submitVerificationVerdictInDb(env.DB, {
+        commitId: typeof b.commitId === 'string' ? b.commitId : '',
+        verifierDeviceId:
+          actorCheck.actor.agentDeviceId ??
+          (typeof b.verifierDeviceId === 'string' ? b.verifierDeviceId : undefined),
+        score: typeof b.score === 'number' ? b.score : Number.NaN,
+        verdict: b.verdict === 'pass' ? 'pass' : b.verdict === 'fail' ? 'fail' : ('' as 'pass'),
+        reasons: isStringArray(b.reasons) ? b.reasons : undefined,
+      });
+      if (!result.ok) return errorResponse(result.status, result.code, result.message);
+      return jsonResponse({ ...result, authMode: actorCheck.actor.mode }, 201);
     }
     case '/api/rooms': {
       if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
