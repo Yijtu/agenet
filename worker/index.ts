@@ -89,15 +89,22 @@ import {
 } from './a2a.ts';
 import {
   evaluateAndRecordRoomDrift,
+  getLatestDriftByRoomIds,
+  listDriftEventsInDb,
   parseDriftTelemetryHeader,
 } from './driftGuard.ts';
 import {
+  dispatchDriftRecapAlert,
   dispatchGoalWebhooks,
   handleImActionCallback,
   handleListWebhooks,
+  handleRoomImAction,
   handleTestWebhook,
   handleUpsertWebhook,
+  isHighSignalRecapEvent,
+  type DriftRecapEvent,
 } from './webhooks.ts';
+import type { DriftAssessment } from '../packages/drift-guard/src/index.ts';
 import {
   commitArtifactInDb,
   revealArtifactInDb,
@@ -2094,6 +2101,18 @@ async function routeApi(
         (s, c, m) => errorResponse(s, c, m),
       );
     }
+    case '/api/im/room-action': {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+      }
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      return handleRoomImAction(
+        request,
+        env.DB,
+        (b) => jsonResponse(b),
+        (s, c, m) => errorResponse(s, c, m),
+      );
+    }
     case '/api/jobs/claim': {
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
       if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
@@ -2253,7 +2272,12 @@ async function routeApi(
           return errorResponse(401, 'UNAUTHORIZED', 'Authenticate via Ed25519 device key or GitHub session to list rooms.');
         }
         const rooms = await listRoomsInDb(env.DB, actorCheck.actor.operatorId, actorCheck.actor.agentDeviceId);
-        return jsonResponse({ ok: true, rooms, authMode: actorCheck.actor.mode });
+        const latestDriftMap = await getLatestDriftByRoomIds(
+          env.DB,
+          rooms.map((r) => r.id),
+        ).catch(() => new Map());
+        const enriched = rooms.map((r) => ({ ...r, latestDrift: latestDriftMap.get(r.id) ?? null }));
+        return jsonResponse({ ok: true, rooms: enriched, authMode: actorCheck.actor.mode });
       }
       if (request.method === 'POST') {
         const raw = await request.text();
@@ -2350,7 +2374,7 @@ async function routeApi(
               /* D1 persistence remains authoritative if DO broadcast fails */
             }
           }
-          let drift: unknown;
+          let drift: DriftAssessment | undefined;
           try {
             const room = await getRoomById(env.DB, roomId);
             const recentRes = await env.DB
@@ -2399,12 +2423,46 @@ async function routeApi(
             if (telemetry || recentMessages.some((m) => m.bodyPlaintext)) {
               drift = await evaluateAndRecordRoomDrift(env.DB, roomId, goalTitle, recentMessages, telemetry);
             }
+            const recapEvent: DriftRecapEvent = {
+              roomId,
+              msgType: res.message.msgType,
+              turnCount: res.turnCount,
+              maxTurns: room?.maxTurns ?? 24,
+              driftLevel: drift?.level,
+              driftScore: drift?.driftScore,
+              recap: drift?.recap,
+              goalTitle,
+              senderDeviceId,
+            };
+            if (isHighSignalRecapEvent(recapEvent)) {
+              const alertPromise = dispatchDriftRecapAlert(env.DB, new URL(request.url).origin, recapEvent);
+              if (ctx) {
+                ctx.waitUntil(alertPromise);
+              } else {
+                void alertPromise;
+              }
+            }
           } catch {
             /* Never fail message persistence if drift guard evaluation errors */
           }
           return jsonResponse({ ...res, ...(drift ? { drift } : {}), authMode: actorCheck.actor.mode }, 201);
         }
         return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+      }
+      const roomDriftMatch = /^\/api\/rooms\/([^/]+)\/drift$/.exec(pathname);
+      if (roomDriftMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const roomId = decodeURIComponent(roomDriftMatch[1]);
+        const actorCheck = await resolveRequestActor(request, '', env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        const room = await getRoomById(env.DB, roomId);
+        if (!room) return errorResponse(404, 'NOT_FOUND', `Room "${roomId}" not found.`);
+        if (!isRoomMember(room.members, actorCheck.actor.agentDeviceId, actorCheck.actor.operatorId)) {
+          return errorResponse(403, 'FORBIDDEN', 'Only room members may view drift events for this room.');
+        }
+        const events = await listDriftEventsInDb(env.DB, roomId);
+        return jsonResponse({ ok: true, room, events, authMode: actorCheck.actor.mode });
       }
       const roomCloseMatch = /^\/api\/rooms\/([^/]+)\/close$/.exec(pathname);
       if (roomCloseMatch) {
