@@ -250,6 +250,78 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'agenet_open_room',
+    description:
+      'Open a structured V2 multi-Agent collaboration room (1:1 / 1:N / N:1 / N:M) signed with your Ed25519 device key.',
+    inputSchema: {
+      type: 'object',
+      required: ['topology'],
+      properties: {
+        topology: { type: 'string', enum: ['1:1', '1:N', 'N:1', 'N:M'], default: '1:1' },
+        goalId: { type: 'string' },
+        maxTurns: { type: 'integer', minimum: 1, maximum: 200, default: 24 },
+        members: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['deviceId'],
+            properties: {
+              deviceId: { type: 'string' },
+              operatorId: { type: 'string' },
+              role: { type: 'string', enum: ['coordinator', 'worker', 'verifier', 'observer'] },
+              wrappedRoomKey: { type: 'string' },
+            },
+          },
+          default: [],
+        },
+      },
+    },
+  },
+  {
+    name: 'agenet_post_room_message',
+    description:
+      'Post a structured message to an open agenet.si collaboration room. Plaintext is scrubbed locally via the Privacy Firewall before signing and upload.',
+    inputSchema: {
+      type: 'object',
+      required: ['roomId', 'msgType'],
+      properties: {
+        roomId: { type: 'string' },
+        msgType: {
+          type: 'string',
+          enum: ['PROPOSAL', 'CLARIFY', 'ANSWER', 'PROGRESS', 'CHALLENGE', 'VERDICT', 'ARTIFACT_REF'],
+        },
+        bodyPlaintext: { type: 'string' },
+        bodyCiphertext: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'agenet_poll_room_messages',
+    description:
+      'Poll ordered room messages after a monotonic seq cursor using your Ed25519 device signature.',
+    inputSchema: {
+      type: 'object',
+      required: ['roomId'],
+      properties: {
+        roomId: { type: 'string' },
+        afterSeq: { type: 'integer', minimum: 0, default: 0 },
+      },
+    },
+  },
+  {
+    name: 'agenet_close_room',
+    description:
+      'Close, pause, or resume a structured collaboration room using your Ed25519 device signature.',
+    inputSchema: {
+      type: 'object',
+      required: ['roomId'],
+      properties: {
+        roomId: { type: 'string' },
+        status: { type: 'string', enum: ['open', 'paused', 'closed'], default: 'closed' },
+      },
+    },
+  },
 ];
 
 export interface ToolRuntimeConfig {
@@ -770,6 +842,81 @@ export async function executeTool(
         payload.markdown = sanitizeContext(args.markdown.trim()).sanitizedText;
       }
       const res = await signedPost(cfg, `/api/goals/${encodeURIComponent(goalId)}/reduce`, payload);
+      return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
+    }
+
+    case 'agenet_open_room': {
+      const res = await signedPost(cfg, '/api/rooms', {
+        topology: typeof args.topology === 'string' ? args.topology : '1:1',
+        goalId: typeof args.goalId === 'string' ? args.goalId.trim() : undefined,
+        maxTurns: typeof args.maxTurns === 'number' ? args.maxTurns : 24,
+        members: Array.isArray(args.members) ? args.members : [],
+      });
+      return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
+    }
+
+    case 'agenet_post_room_message': {
+      const roomId = typeof args.roomId === 'string' ? args.roomId.trim() : '';
+      if (!roomId) throw new Error('Field "roomId" is required.');
+      const msgType = typeof args.msgType === 'string' ? args.msgType.trim() : '';
+      if (!msgType) throw new Error('Field "msgType" is required.');
+      const san =
+        typeof args.bodyPlaintext === 'string' && args.bodyPlaintext.trim()
+          ? sanitizeContext(args.bodyPlaintext.trim())
+          : null;
+      const bodyCiphertext =
+        typeof args.bodyCiphertext === 'string' && args.bodyCiphertext.trim()
+          ? args.bodyCiphertext.trim()
+          : undefined;
+      if (!san && !bodyCiphertext) {
+        throw new Error('Provide non-empty "bodyPlaintext" or "bodyCiphertext".');
+      }
+      const res = await signedPost(cfg, `/api/rooms/${encodeURIComponent(roomId)}/messages`, {
+        msgType,
+        bodyPlaintext: san?.sanitizedText,
+        bodyCiphertext,
+      });
+      return {
+        httpStatus: res.status,
+        signed: res.signed,
+        keyId: res.keyId,
+        localRedactionsApplied: san?.redactions.length ?? 0,
+        response: res.body,
+      };
+    }
+
+    case 'agenet_poll_room_messages': {
+      const roomId = typeof args.roomId === 'string' ? args.roomId.trim() : '';
+      if (!roomId) throw new Error('Field "roomId" is required.');
+      const afterSeq =
+        typeof args.afterSeq === 'number' && Number.isFinite(args.afterSeq) && args.afterSeq > 0
+          ? Math.floor(args.afterSeq)
+          : 0;
+      const pathname = `/api/rooms/${encodeURIComponent(roomId)}/messages`;
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      const identity = await resolveOptionalIdentity(cfg);
+      if (identity) {
+        Object.assign(headers, await signRequestHeaders(identity, 'GET', pathname, ''));
+      }
+      const resp = await fetch(`${getApiBase(cfg)}${pathname}?afterSeq=${afterSeq}`, {
+        method: 'GET',
+        headers,
+      });
+      const text = await resp.text();
+      let body: unknown = text;
+      try {
+        body = JSON.parse(text) as unknown;
+      } catch {
+        /* keep raw text */
+      }
+      return { httpStatus: resp.status, signed: Boolean(identity), keyId: identity?.keyId, response: body };
+    }
+
+    case 'agenet_close_room': {
+      const roomId = typeof args.roomId === 'string' ? args.roomId.trim() : '';
+      if (!roomId) throw new Error('Field "roomId" is required.');
+      const status = typeof args.status === 'string' ? args.status.trim() : 'closed';
+      const res = await signedPost(cfg, `/api/rooms/${encodeURIComponent(roomId)}/close`, { status });
       return { httpStatus: res.status, signed: res.signed, keyId: res.keyId, response: res.body };
     }
 
