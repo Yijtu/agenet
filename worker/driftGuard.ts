@@ -203,3 +203,42 @@ export async function listDriftEventsInDb(db: D1Database, roomId: string): Promi
     };
   });
 }
+
+export interface LatestDriftSummary {
+  level: DriftLevel;
+  driftScore: number;
+  alignmentScore: number;
+  recap: string;
+  turn: number;
+}
+
+/** Fetch the latest drift snapshot per room ID in a single query. */
+export async function getLatestDriftByRoomIds(
+  db: D1Database,
+  roomIds: readonly string[],
+): Promise<Map<string, LatestDriftSummary>> {
+  const out = new Map<string, LatestDriftSummary>();
+  if (roomIds.length === 0) return out;
+  await ensureV2DriftSchema(db);
+  const res = await db
+    .prepare(
+      `SELECT room_id, level, drift_score, alignment_score, recap, turn, created_at
+       FROM drift_events
+       WHERE room_id IN (${roomIds.map(() => '?').join(',')})
+       ORDER BY turn DESC, created_at DESC`,
+    )
+    .bind(...roomIds)
+    .all<Pick<DriftEventRow, 'room_id' | 'level' | 'drift_score' | 'alignment_score' | 'recap' | 'turn'>>();
+  for (const r of res.results) {
+    if (!r.room_id || out.has(r.room_id)) continue;
+    const level: DriftLevel = r.level === 'RED' || r.level === 'AMBER' ? r.level : 'GREEN';
+    out.set(r.room_id, {
+      level,
+      driftScore: r.drift_score,
+      alignmentScore: r.alignment_score,
+      recap: r.recap,
+      turn: r.turn,
+    });
+  }
+  return out;
+}
