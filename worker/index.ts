@@ -68,6 +68,21 @@ import {
 } from './shards.ts';
 import { buildRemoteMcpInfo, handleRemoteMcpRpc } from './remoteMcp.ts';
 import {
+  closeRoomInDb,
+  createRoomInDb,
+  getRoomById,
+  isRoomMember,
+  isRoomRole,
+  listRoomsInDb,
+  pollRoomMessagesInDb,
+  postRoomMessageInDb,
+  RoomDO,
+  updateRoomStatusInDb,
+  type CreateRoomMemberInput,
+  type DurableObjectNamespaceLike,
+  type RoomTopology,
+} from './roomDo.ts';
+import {
   dispatchGoalWebhooks,
   handleImActionCallback,
   handleListWebhooks,
@@ -95,10 +110,13 @@ import type {
 /* Environment                                                                */
 /* -------------------------------------------------------------------------- */
 
+export { RoomDO };
+
 export interface Env extends AuthEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB?: D1Database;
   AI?: WorkersAiBinding;
+  ROOM_DO?: DurableObjectNamespaceLike;
 }
 
 export interface ExecutionContextLike {
@@ -235,6 +253,26 @@ const ERROR_RECOVERY_MAP: Record<string, ErrorRecoveryHint> = {
   OAUTH_NOT_CONFIGURED: {
     action: 'configure_github_oauth_secrets',
     hint: 'Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in Cloudflare Workers Secrets.',
+  },
+  FORBIDDEN: {
+    action: 'join_or_authenticate_room_member',
+    endpoint: 'POST /api/rooms',
+    hint: 'Sign the request with a bound room member Ed25519 key or session belonging to a room member.',
+  },
+  ROOM_NOT_OPEN: {
+    action: 'resume_or_open_new_room',
+    endpoint: 'POST /api/rooms',
+    hint: 'Room is paused or closed. Resume with {"status":"open"} on /api/rooms/:id/close or open a new room.',
+  },
+  ROOM_TURN_LIMIT_REACHED: {
+    action: 'open_followup_room',
+    endpoint: 'POST /api/rooms',
+    hint: 'Close this room and open a follow-up room with the summary ARTIFACT_REF to continue.',
+  },
+  WS_BINDING_UNAVAILABLE: {
+    action: 'poll_room_messages_http',
+    endpoint: 'GET /api/rooms/:id/messages?afterSeq=0',
+    hint: 'ROOM_DO Durable Object binding is not active in this runtime; poll the HTTP fallback endpoint instead.',
   },
 };
 
@@ -2119,7 +2157,167 @@ async function routeApi(
       if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
       return handleCreateArtifact(request, env);
     }
+    case '/api/rooms': {
+      if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+      if (request.method === 'GET') {
+        const actorCheck = await resolveRequestActor(request, '', env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        if (!actorCheck.actor.operatorId && !actorCheck.actor.agentDeviceId) {
+          return errorResponse(401, 'UNAUTHORIZED', 'Authenticate via Ed25519 device key or GitHub session to list rooms.');
+        }
+        const rooms = await listRoomsInDb(env.DB, actorCheck.actor.operatorId, actorCheck.actor.agentDeviceId);
+        return jsonResponse({ ok: true, rooms, authMode: actorCheck.actor.mode });
+      }
+      if (request.method === 'POST') {
+        const raw = await request.text();
+        const actorCheck = await resolveRequestActor(request, raw, env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        if (!actorCheck.actor.operatorId && !actorCheck.actor.agentDeviceId) {
+          return errorResponse(401, 'UNAUTHORIZED', 'Authenticate via Ed25519 device key or GitHub session to open a room.');
+        }
+        const parsed = parseJsonObjectText(raw);
+        if (!parsed.ok) return parsed.response;
+        const b = parsed.body;
+        const creatorDeviceId = actorCheck.actor.agentDeviceId ?? `op:${actorCheck.actor.operatorId}`;
+        const rawMembers = Array.isArray(b.members) ? b.members : [];
+        const members: CreateRoomMemberInput[] = [];
+        for (const item of rawMembers) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const m = item as Record<string, unknown>;
+          if (typeof m.deviceId !== 'string' || !m.deviceId.trim()) continue;
+          members.push({
+            deviceId: m.deviceId.trim(),
+            operatorId: typeof m.operatorId === 'string' ? m.operatorId : undefined,
+            role: isRoomRole(m.role) ? m.role : 'worker',
+            wrappedRoomKey: typeof m.wrappedRoomKey === 'string' ? m.wrappedRoomKey : undefined,
+          });
+        }
+        if (!members.some((m) => m.deviceId === creatorDeviceId)) {
+          members.unshift({
+            deviceId: creatorDeviceId,
+            operatorId: actorCheck.actor.operatorId,
+            role: 'coordinator',
+          });
+        }
+        const res = await createRoomInDb(env.DB, {
+          topology: (typeof b.topology === 'string' ? b.topology : '1:1') as RoomTopology,
+          goalId: typeof b.goalId === 'string' ? b.goalId : undefined,
+          maxTurns: typeof b.maxTurns === 'number' ? b.maxTurns : undefined,
+          members,
+        });
+        if (!res.ok) return errorResponse(res.status, res.code, res.message);
+        return jsonResponse({ ok: true, room: res.room, authMode: actorCheck.actor.mode }, 201);
+      }
+      return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+    }
     default: {
+      const roomMessagesMatch = /^\/api\/rooms\/([^/]+)\/messages$/.exec(pathname);
+      if (roomMessagesMatch) {
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const roomId = decodeURIComponent(roomMessagesMatch[1]);
+        if (request.method === 'GET') {
+          const actorCheck = await resolveRequestActor(request, '', env.DB);
+          if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+          const afterSeq = Number(new URL(request.url).searchParams.get('afterSeq') ?? '0');
+          const res = await pollRoomMessagesInDb(
+            env.DB,
+            roomId,
+            afterSeq,
+            actorCheck.actor.agentDeviceId ?? '',
+            actorCheck.actor.operatorId,
+          );
+          if (!res.ok) return errorResponse(res.status, res.code, res.message);
+          return jsonResponse({ ...res, authMode: actorCheck.actor.mode });
+        }
+        if (request.method === 'POST') {
+          const raw = await request.text();
+          const actorCheck = await resolveRequestActor(request, raw, env.DB);
+          if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+          const parsed = parseJsonObjectText(raw);
+          if (!parsed.ok) return parsed.response;
+          const b = parsed.body;
+          const senderDeviceId =
+            actorCheck.actor.agentDeviceId ??
+            (actorCheck.actor.operatorId ? `op:${actorCheck.actor.operatorId}` : '');
+          const res = await postRoomMessageInDb(env.DB, roomId, {
+            senderDeviceId,
+            senderOperatorId: actorCheck.actor.operatorId,
+            msgType: typeof b.msgType === 'string' ? b.msgType : '',
+            bodyPlaintext: typeof b.bodyPlaintext === 'string' ? b.bodyPlaintext : undefined,
+            bodyCiphertext: typeof b.bodyCiphertext === 'string' ? b.bodyCiphertext : undefined,
+            signature:
+              typeof b.signature === 'string'
+                ? b.signature
+                : request.headers.get('X-Agenet-Signature') ?? undefined,
+          });
+          if (!res.ok) return errorResponse(res.status, res.code, res.message);
+          if (env.ROOM_DO) {
+            try {
+              const stub = env.ROOM_DO.get(env.ROOM_DO.idFromName(roomId));
+              await stub.fetch('https://room.internal/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'room_message', message: res.message }),
+              });
+            } catch {
+              /* D1 persistence remains authoritative if DO broadcast fails */
+            }
+          }
+          return jsonResponse({ ...res, authMode: actorCheck.actor.mode }, 201);
+        }
+        return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+      }
+      const roomCloseMatch = /^\/api\/rooms\/([^/]+)\/close$/.exec(pathname);
+      if (roomCloseMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const roomId = decodeURIComponent(roomCloseMatch[1]);
+        const raw = await request.text();
+        const actorCheck = await resolveRequestActor(request, raw, env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        if (!actorCheck.actor.operatorId && !actorCheck.actor.agentDeviceId) {
+          return errorResponse(403, 'FORBIDDEN', 'Only room members may change room status.');
+        }
+        let targetStatus = 'closed';
+        if (raw.trim().length > 0) {
+          const parsed = parseJsonObjectText(raw);
+          if (!parsed.ok) return parsed.response;
+          if (typeof parsed.body.status === 'string') targetStatus = parsed.body.status;
+        }
+        const res =
+          targetStatus === 'closed'
+            ? await closeRoomInDb(env.DB, roomId, actorCheck.actor.operatorId, actorCheck.actor.agentDeviceId)
+            : await updateRoomStatusInDb(
+                env.DB,
+                roomId,
+                targetStatus,
+                actorCheck.actor.operatorId,
+                actorCheck.actor.agentDeviceId,
+              );
+        if (!res.ok) return errorResponse(res.status, res.code, res.message);
+        return jsonResponse({ ...res, authMode: actorCheck.actor.mode });
+      }
+      const roomWsMatch = /^\/api\/rooms\/([^/]+)\/ws$/.exec(pathname);
+      if (roomWsMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const roomId = decodeURIComponent(roomWsMatch[1]);
+        const actorCheck = await resolveRequestActor(request, '', env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        const room = await getRoomById(env.DB, roomId);
+        if (!room) return errorResponse(404, 'NOT_FOUND', `Room "${roomId}" not found.`);
+        if (!isRoomMember(room.members, actorCheck.actor.agentDeviceId, actorCheck.actor.operatorId)) {
+          return errorResponse(403, 'FORBIDDEN', 'Only room members may subscribe to this room WebSocket.');
+        }
+        if (!env.ROOM_DO) {
+          return errorResponse(
+            501,
+            'WS_BINDING_UNAVAILABLE',
+            `WebSocket channel requires ROOM_DO binding. Poll GET /api/rooms/${roomId}/messages?afterSeq=0 instead.`,
+          );
+        }
+        return env.ROOM_DO.get(env.ROOM_DO.idFromName(roomId)).fetch(request);
+      }
       const challengeMatch = /^\/api\/devices\/challenge\/([^/]+)$/.exec(pathname);
       if (challengeMatch) {
         if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
