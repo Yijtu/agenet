@@ -7,6 +7,7 @@
  *   5. agenet_submit_artifact  — Local scrub + SHA-256 provenance hash + signed deliverable upload
  */
 
+import { decryptMultiRecipient, encryptMultiRecipient } from '../../../src/core/crypto.ts';
 import { sanitizeContext } from '../../../src/core/engine.ts';
 import type {
   Artifact,
@@ -72,6 +73,20 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         offers: { type: 'array', items: { type: 'string' }, default: [] },
         needs: { type: 'array', items: { type: 'string' }, default: [] },
         budgetCredits: { type: 'number', minimum: 0, default: 60 },
+        encryptForPubkeys: {
+          type: 'object',
+          additionalProperties: { type: 'string' },
+          description: 'Optional V2 map of recipient keyId -> raw X25519 pubkey base64url for Channel B E2EE.',
+        },
+        senderEncPubkey: {
+          type: 'string',
+          description: 'Optional override for sender X25519 public key (defaults to local identity).',
+        },
+        privatePayload: {
+          type: 'string',
+          description: 'Optional Channel B plaintext encrypted locally with AES-256-GCM; never sent in plaintext.',
+        },
+        aad: { type: 'string', description: 'Optional AAD binding string (e.g. goal_id).' },
       },
     },
   },
@@ -120,6 +135,20 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         capabilities: { type: 'array', items: { type: 'string' }, default: [] },
         maxPrivacy: { type: 'string', enum: ['public', 'sanitized'], default: 'sanitized' },
         leaseSeconds: { type: 'integer', minimum: 60, maximum: 7200, default: 1800 },
+      },
+    },
+  },
+  {
+    name: 'agenet_get_artifact',
+    description:
+      'Fetch an artifact by id and auto-decrypt encryptedMarkdown when the local identity holds a matching wrapped DEK.',
+    inputSchema: {
+      type: 'object',
+      required: ['artifactId'],
+      properties: {
+        artifactId: { type: 'string' },
+        senderEncPubkey: { type: 'string', description: 'Optional sender X25519 pubkey if not embedded.' },
+        aad: { type: 'string', description: 'Optional AAD string (defaults to goalId or artifactId).' },
       },
     },
   },
@@ -186,6 +215,15 @@ function cleanStringList(raw: unknown): string[] {
     if (scrubbed) out.push(scrubbed);
   }
   return out;
+}
+
+function parsePubkeyMap(raw: unknown): Record<string, string> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+  }
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 async function resolveOptionalIdentity(cfg: ToolRuntimeConfig): Promise<LocalIdentity | null> {
@@ -262,6 +300,7 @@ export async function executeTool(
       }
       const snapshot = (await resp.json()) as { artifacts?: Artifact[]; intents?: Intent[] };
       const qTokens = tokenizeSimple(sanitizeContext(query).sanitizedText);
+      const localId = loadIdentity(cfg.identityPath);
 
       const artifactMatches = (snapshot.artifacts ?? [])
         .map((a) => ({
@@ -271,6 +310,12 @@ export async function executeTool(
           summary: a.summary,
           provenanceHash: a.provenanceHash,
           tags: a.tags,
+          ...(a.encryptedMarkdown
+            ? {
+                encrypted: true,
+                canDecrypt: Boolean(localId?.encPrivateKeyPkcs8 && a.wrappedDeks?.[localId.keyId]),
+              }
+            : {}),
           score: overlapScore(qTokens, `${a.title} ${a.summary} ${a.tags.join(' ')} ${a.titleI18n?.zh ?? ''}`),
         }))
         .filter((m) => m.score > 0);
@@ -345,7 +390,7 @@ export async function executeTool(
         };
       }
 
-      const outboundPayload = {
+      const outboundPayload: Record<string, unknown> = {
         title: titleSan.sanitizedText,
         summary: summarySan.sanitizedText,
         signal,
@@ -355,6 +400,41 @@ export async function executeTool(
         needs,
         budgetCredits,
       };
+
+      const recipients = parsePubkeyMap(args.encryptForPubkeys);
+      if (recipients) {
+        const identity =
+          (await resolveOptionalIdentity(cfg)) ?? (await initIdentity({ identityPath: cfg.identityPath })).identity;
+        const upgraded =
+          identity.encPrivateKeyPkcs8 && identity.encPublicKey
+            ? identity
+            : (await initIdentity({ identityPath: cfg.identityPath })).identity;
+        const senderPub =
+          typeof args.senderEncPubkey === 'string' && args.senderEncPubkey.trim()
+            ? args.senderEncPubkey.trim()
+            : upgraded.encPublicKey;
+        if (!upgraded.encPrivateKeyPkcs8 || !senderPub) {
+          throw new Error('Local identity is missing X25519 keys for E2EE encryption.');
+        }
+        const channelB =
+          typeof args.privatePayload === 'string' && args.privatePayload.length > 0
+            ? args.privatePayload
+            : rawSummary;
+        const aad =
+          typeof args.aad === 'string' && args.aad.trim()
+            ? args.aad.trim()
+            : `${titleSan.sanitizedText}|${signal}`;
+        const encrypted = await encryptMultiRecipient(
+          channelB,
+          upgraded.encPrivateKeyPkcs8,
+          senderPub,
+          recipients,
+          aad,
+        );
+        outboundPayload.encryptedPayload = encrypted.encryptedPayload;
+        outboundPayload.wrappedDeks = encrypted.wrappedDeks;
+        outboundPayload.cryptoVersion = encrypted.cryptoVersion;
+      }
 
       const res = await signedPost(cfg, '/api/intents', outboundPayload);
       return {
@@ -448,6 +528,44 @@ export async function executeTool(
         keyId: res.keyId,
         response: res.body,
       };
+    }
+
+    case 'agenet_get_artifact': {
+      const artifactId = typeof args.artifactId === 'string' ? args.artifactId.trim() : '';
+      if (!artifactId) throw new Error('Field "artifactId" is required.');
+      const resp = await fetch(`${getApiBase(cfg)}/api/artifacts/${encodeURIComponent(artifactId)}`);
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch artifact ${artifactId}: HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as { artifact?: Artifact };
+      const artifact = data.artifact;
+      if (!artifact) return data;
+
+      const identity = loadIdentity(cfg.identityPath);
+      if (
+        artifact.encryptedMarkdown &&
+        artifact.wrappedDeks &&
+        identity?.encPrivateKeyPkcs8 &&
+        artifact.wrappedDeks[identity.keyId]
+      ) {
+        const senderPub =
+          typeof args.senderEncPubkey === 'string' && args.senderEncPubkey.trim()
+            ? args.senderEncPubkey.trim()
+            : '';
+        const aad =
+          typeof args.aad === 'string' && args.aad.trim()
+            ? args.aad.trim()
+            : artifact.goalId || artifact.id;
+        const decryptedMarkdown = await decryptMultiRecipient(
+          { encryptedPayload: artifact.encryptedMarkdown, wrappedDeks: artifact.wrappedDeks },
+          senderPub,
+          identity.keyId,
+          identity.encPrivateKeyPkcs8,
+          aad,
+        );
+        return { ...data, decryptedMarkdown };
+      }
+      return data;
     }
 
     case 'agenet_heartbeat': {

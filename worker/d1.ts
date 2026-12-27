@@ -131,6 +131,9 @@ interface IntentRow {
   status: Intent['status'];
   sanitized: number;
   embedding_json?: string | null;
+  encrypted_payload?: string | null;
+  wrapped_deks_json?: string | null;
+  crypto_version?: number | null;
   created_at: string;
 }
 
@@ -195,6 +198,8 @@ interface ArtifactRow {
   worker_name: string | null;
   tags_json: string;
   embedding_json?: string | null;
+  encrypted_markdown?: string | null;
+  wrapped_deks_json?: string | null;
   created_at: string;
 }
 
@@ -211,6 +216,8 @@ interface LedgerRow {
 }
 
 function rowToIntent(row: IntentRow): Intent {
+  const wrappedDeks = parseJson<Record<string, string> | undefined>(row.wrapped_deks_json, undefined);
+  const cryptoVersion = row.crypto_version ? Number(row.crypto_version) : undefined;
   return {
     id: row.id,
     title: row.title,
@@ -230,6 +237,9 @@ function rowToIntent(row: IntentRow): Intent {
     createdAt: row.created_at,
     status: row.status,
     sanitized: row.sanitized === 1,
+    ...(row.encrypted_payload ? { encryptedPayload: row.encrypted_payload } : {}),
+    ...(wrappedDeks ? { wrappedDeks } : {}),
+    ...(cryptoVersion ? { cryptoVersion } : {}),
   };
 }
 
@@ -283,6 +293,7 @@ function rowToWorker(row: AgentRow): WorkerNode {
 }
 
 function rowToArtifact(row: ArtifactRow): Artifact {
+  const wrappedDeks = parseJson<Record<string, string> | undefined>(row.wrapped_deks_json, undefined);
   return {
     id: row.id,
     goalId: row.goal_id ?? undefined,
@@ -298,6 +309,8 @@ function rowToArtifact(row: ArtifactRow): Artifact {
     workerName: row.worker_name ?? undefined,
     createdAt: row.created_at,
     tags: parseJson<string[]>(row.tags_json, []),
+    ...(row.encrypted_markdown ? { encryptedMarkdown: row.encrypted_markdown } : {}),
+    ...(wrappedDeks ? { wrappedDeks } : {}),
   };
 }
 
@@ -337,7 +350,32 @@ function deriveInboxFromGoals(goals: readonly SynthesizedGoal[]): InboxProposal[
 /* Seed bootstrap                                                             */
 /* -------------------------------------------------------------------------- */
 
+const migratedE2eeDbs = new WeakSet<D1Database>();
+const V2_E2EE_ALTERS = [
+  'ALTER TABLE agents ADD COLUMN enc_pubkey TEXT',
+  'ALTER TABLE device_bind_challenges ADD COLUMN enc_pubkey TEXT',
+  'ALTER TABLE intents ADD COLUMN encrypted_payload TEXT',
+  'ALTER TABLE intents ADD COLUMN wrapped_deks_json TEXT',
+  'ALTER TABLE intents ADD COLUMN crypto_version INTEGER DEFAULT 0',
+  'ALTER TABLE artifacts ADD COLUMN encrypted_markdown TEXT',
+  'ALTER TABLE artifacts ADD COLUMN wrapped_deks_json TEXT',
+];
+
+/** Idempotently add V2 E2EE columns to older D1 databases without failing on existing columns. */
+export async function ensureV2E2eeColumns(db: D1Database): Promise<void> {
+  if (migratedE2eeDbs.has(db)) return;
+  for (const sql of V2_E2EE_ALTERS) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      /* column already exists */
+    }
+  }
+  migratedE2eeDbs.add(db);
+}
+
 export async function ensureSeeded(db: D1Database): Promise<void> {
+  await ensureV2E2eeColumns(db);
   const existing = await db
     .prepare('SELECT COUNT(*) AS count FROM intents')
     .first<{ count: number }>();
@@ -579,6 +617,9 @@ export interface PersistIntentInput {
   author?: string;
   operatorId?: string;
   agentDeviceId?: string;
+  encryptedPayload?: string;
+  wrappedDeks?: Record<string, string>;
+  cryptoVersion?: number;
 }
 
 export interface PersistIntentResult {
@@ -624,6 +665,9 @@ export async function createAndStoreIntent(
     createdAt: now,
     status: input.privacy === 'private' ? 'isolated' : 'open',
     sanitized: sanitize.redactions.length > 0 || input.privacy === 'sanitized',
+    ...(input.encryptedPayload ? { encryptedPayload: input.encryptedPayload } : {}),
+    ...(input.wrappedDeks ? { wrappedDeks: input.wrappedDeks } : {}),
+    ...(input.cryptoVersion ? { cryptoVersion: input.cryptoVersion } : {}),
   };
 
   const [intentsRes, workersRes, artifactsRes] = await db.batch([
@@ -670,8 +714,9 @@ export async function createAndStoreIntent(
         `INSERT INTO intents
          (id, title, summary, title_i18n_json, summary_i18n_json, signal, privacy,
           tags_json, offers_json, needs_json, budget_credits, author, author_i18n_json,
-          operator_id, agent_device_id, status, sanitized, embedding_json, created_at)
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+          operator_id, agent_device_id, status, sanitized, embedding_json,
+          encrypted_payload, wrapped_deks_json, crypto_version, created_at)
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         intent.id,
@@ -689,6 +734,9 @@ export async function createAndStoreIntent(
         intent.status,
         intent.sanitized ? 1 : 0,
         incomingEmbedding ? JSON.stringify(incomingEmbedding) : null,
+        intent.encryptedPayload ?? null,
+        intent.wrappedDeks ? JSON.stringify(intent.wrappedDeks) : null,
+        intent.cryptoVersion ?? (intent.encryptedPayload ? 2 : 0),
         intent.createdAt,
       ),
   ];
@@ -980,6 +1028,8 @@ export interface CreateArtifactInput {
   workerName?: string;
   tags: string[];
   operatorId?: string;
+  encryptedMarkdown?: string;
+  wrappedDeks?: Record<string, string>;
 }
 
 export async function createArtifactInDb(
@@ -1023,6 +1073,8 @@ export async function createArtifactInDb(
     workerName: input.workerName?.trim() || 'Community Agent',
     createdAt: now,
     tags: cleanTerms(input.tags),
+    ...(input.encryptedMarkdown ? { encryptedMarkdown: input.encryptedMarkdown } : {}),
+    ...(input.wrappedDeks ? { wrappedDeks: input.wrappedDeks } : {}),
   };
 
   const artifactEmbedding = await embedTextWithBgeM3(buildArtifactEmbeddingText(artifact), ai);
@@ -1032,8 +1084,9 @@ export async function createArtifactInDb(
       .prepare(
         `INSERT INTO artifacts
          (id, goal_id, title, title_i18n_json, summary, summary_i18n_json, kind,
-          markdown, markdown_zh, verification_json, provenance_hash, worker_name, tags_json, embedding_json, created_at)
-         VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          markdown, markdown_zh, verification_json, provenance_hash, worker_name, tags_json, embedding_json,
+          encrypted_markdown, wrapped_deks_json, created_at)
+         VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         artifact.id,
@@ -1048,6 +1101,8 @@ export async function createArtifactInDb(
         artifact.workerName ?? null,
         JSON.stringify(artifact.tags),
         artifactEmbedding ? JSON.stringify(artifactEmbedding) : null,
+        artifact.encryptedMarkdown ?? null,
+        artifact.wrappedDeks ? JSON.stringify(artifact.wrappedDeks) : null,
         artifact.createdAt,
       ),
   ];

@@ -83,6 +83,12 @@ export interface Intent {
   createdAt: string;
   status: IntentStatus;
   sanitized?: boolean;
+  /** Optional V2 E2EE Channel B ciphertext envelope (`v2.<iv>.<ct>[.<senderPub>]`). */
+  encryptedPayload?: string;
+  /** Optional V2 map of recipient `keyId` -> wrapped DEK (`v2.<iv>.<ct>`). */
+  wrappedDeks?: Record<string, string>;
+  /** 0/omitted = V1 plaintext; 2 = V2 X25519 + AES-256-GCM envelope. */
+  cryptoVersion?: number;
 }
 
 export interface SynthesizedGoal {
@@ -145,6 +151,10 @@ export interface Artifact {
   workerName?: string;
   createdAt: string;
   tags: string[];
+  /** Optional V2 E2EE encrypted deliverable Markdown envelope. */
+  encryptedMarkdown?: string;
+  /** Optional V2 map of recipient `keyId` -> wrapped DEK. */
+  wrappedDeks?: Record<string, string>;
 }
 
 export interface InboxProposal {
@@ -280,6 +290,8 @@ export interface AgentDevice {
   name: string;
   /** Base64url-encoded Ed25519 public key. */
   publicKey: string;
+  /** Optional V2 base64url-encoded 32-byte raw X25519 encryption public key. */
+  encPubkey?: string;
   /** Short key identifier sent in the `X-Agenet-KeyId` request header. */
   keyId: string;
   /** Human-readable SHA-256 fingerprint prefix of `publicKey`. */
@@ -314,6 +326,8 @@ export interface DeviceBindChallenge {
   code: string;
   userCode: string;
   publicKey: string;
+  /** Optional V2 base64url-encoded 32-byte raw X25519 encryption public key. */
+  encPubkey?: string;
   deviceName: string;
   platform?: string;
   expiresAt: string;

@@ -273,6 +273,16 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
 }
 
+function parseWrappedDeks(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v !== 'string') return undefined;
+    out[k] = v;
+  }
+  return out;
+}
+
 function highestTier(left: PrivacyTier, right: PrivacyTier): PrivacyTier {
   return TIER_RANK[left] >= TIER_RANK[right] ? left : right;
 }
@@ -511,6 +521,13 @@ const INTENT_BODY: JsonSchemaBody = {
       description:
         'True when redactions were applied to title/summary or the intent is at the sanitized tier.',
     },
+    encryptedPayload: { type: 'string', description: 'Optional V2 E2EE Channel B ciphertext envelope.' },
+    wrappedDeks: {
+      type: 'object',
+      additionalProperties: { type: 'string' },
+      description: 'Optional V2 map of recipient keyId -> wrapped DEK.',
+    },
+    cryptoVersion: { type: 'integer', minimum: 0 },
   },
 };
 
@@ -775,6 +792,7 @@ const AGENT_DEVICE_BODY: JsonSchemaBody = {
     operatorId: { type: 'string' },
     name: { type: 'string' },
     publicKey: { type: 'string', description: 'Base64url-encoded Ed25519 public key.' },
+    encPubkey: { type: 'string', description: 'Optional V2 base64url-encoded 32-byte raw X25519 public key.' },
     keyId: { type: 'string', description: 'Short identifier sent in X-Agenet-KeyId.' },
     fingerprint: { type: 'string', description: 'SHA-256 fingerprint prefix of publicKey.' },
     platform: { type: 'string' },
@@ -1631,6 +1649,17 @@ async function handleCreateIntent(
     (typeof parsed.body.author === 'string' && parsed.body.author.trim().length > 0
       ? parsed.body.author.trim()
       : 'API');
+  const encryptedPayload =
+    typeof parsed.body.encryptedPayload === 'string' && parsed.body.encryptedPayload.trim()
+      ? parsed.body.encryptedPayload.trim()
+      : undefined;
+  const wrappedDeks = parseWrappedDeks(parsed.body.wrappedDeks);
+  const cryptoVersion =
+    typeof parsed.body.cryptoVersion === 'number' && Number.isInteger(parsed.body.cryptoVersion) && parsed.body.cryptoVersion >= 0
+      ? parsed.body.cryptoVersion
+      : encryptedPayload
+        ? 2
+        : undefined;
 
   if (!env.DB) {
     const input = validation.input;
@@ -1657,6 +1686,9 @@ async function handleCreateIntent(
       createdAt: new Date().toISOString(),
       status: input.privacy === 'private' ? 'isolated' : 'open',
       sanitized: sanitize.redactions.length > 0 || input.privacy === 'sanitized',
+      ...(encryptedPayload ? { encryptedPayload } : {}),
+      ...(wrappedDeks ? { wrappedDeks } : {}),
+      ...(cryptoVersion ? { cryptoVersion } : {}),
     };
     const seed = createSeedState();
     const analysis = analyzeIntent(intent, seed.intents, seed.workers);
@@ -1681,6 +1713,9 @@ async function handleCreateIntent(
       author,
       operatorId: actor.operatorId,
       agentDeviceId: actor.agentDeviceId,
+      encryptedPayload,
+      wrappedDeks,
+      cryptoVersion,
     },
     env.AI,
   );
@@ -1850,6 +1885,11 @@ async function handleCreateArtifact(request: Request, env: Env): Promise<Respons
         actorCheck.actor.author,
       tags,
       operatorId: actorCheck.actor.operatorId,
+      encryptedMarkdown:
+        typeof body.encryptedMarkdown === 'string' && body.encryptedMarkdown.trim()
+          ? body.encryptedMarkdown.trim()
+          : undefined,
+      wrappedDeks: parseWrappedDeks(body.wrappedDeks),
     },
     env.AI,
   );

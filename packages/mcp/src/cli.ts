@@ -38,6 +38,7 @@ async function main(): Promise<void> {
           keyId: identity.keyId,
           fingerprint: identity.fingerprint,
           publicKey: identity.publicKey,
+          encPubkey: identity.encPublicKey,
           deviceName: identity.deviceName,
           note: 'Private key stays strictly on this machine and is never uploaded.',
         },
@@ -60,6 +61,7 @@ async function main(): Promise<void> {
           keyId: identity.keyId,
           fingerprint: identity.fingerprint,
           publicKey: identity.publicKey,
+          encPubkey: identity.encPublicKey,
           deviceName: identity.deviceName,
           platform: identity.platform,
           createdAt: identity.createdAt,
@@ -79,6 +81,7 @@ async function main(): Promise<void> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         publicKey: identity.publicKey,
+        ...(identity.encPublicKey ? { encPubkey: identity.encPublicKey } : {}),
         deviceName: identity.deviceName,
         platform: identity.platform,
       }),

@@ -9,15 +9,20 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { generateX25519KeyPair } from '../../../src/core/crypto.ts';
 
 export interface LocalIdentity {
-  version: 1;
+  version: 1 | 2;
   keyId: string;
   fingerprint: string;
   /** Base64url 32-byte raw Ed25519 public key. */
   publicKey: string;
   /** Base64url PKCS#8 Ed25519 private key (local-only, never transmitted). */
   privateKeyPkcs8: string;
+  /** Base64url 32-byte raw X25519 public key (V2 E2EE). */
+  encPublicKey?: string;
+  /** Base64url PKCS#8 X25519 private key (local-only, never transmitted). */
+  encPrivateKeyPkcs8?: string;
   deviceName: string;
   platform: string;
   createdAt: string;
@@ -59,6 +64,16 @@ export function loadIdentity(explicitPath?: string): LocalIdentity | null {
   return parsed;
 }
 
+function writeIdentityFile(filePath: string, identity: LocalIdentity): void {
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${JSON.stringify(identity, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  try {
+    chmodSync(filePath, 0o600);
+  } catch {
+    /* Windows ACLs do not require POSIX chmod */
+  }
+}
+
 export async function initIdentity(options?: {
   identityPath?: string;
   deviceName?: string;
@@ -68,34 +83,43 @@ export async function initIdentity(options?: {
   if (!options?.force && existsSync(filePath)) {
     const existing = loadIdentity(filePath);
     if (existing) {
+      if (!existing.encPublicKey || !existing.encPrivateKeyPkcs8) {
+        const encPair = await generateX25519KeyPair();
+        const upgraded: LocalIdentity = {
+          ...existing,
+          version: 2,
+          encPublicKey: encPair.publicKey,
+          encPrivateKeyPkcs8: encPair.privateKeyPkcs8,
+        };
+        writeIdentityFile(filePath, upgraded);
+        return { identity: upgraded, created: false, filePath };
+      }
       return { identity: existing, created: false, filePath };
     }
   }
 
-  const keyPair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const [keyPair, encPair] = await Promise.all([
+    crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']),
+    generateX25519KeyPair(),
+  ]);
   const rawPublic = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
   const pkcs8Private = new Uint8Array(await crypto.subtle.exportKey('pkcs8', keyPair.privateKey));
 
   const digestHex = createHash('sha256').update(rawPublic).digest('hex');
   const identity: LocalIdentity = {
-    version: 1,
+    version: 2,
     keyId: `key-${digestHex.slice(0, 8)}`,
     fingerprint: `sha256:${digestHex.slice(0, 16)}`,
     publicKey: b64urlEncode(rawPublic),
     privateKeyPkcs8: b64urlEncode(pkcs8Private),
+    encPublicKey: encPair.publicKey,
+    encPrivateKeyPkcs8: encPair.privateKeyPkcs8,
     deviceName: options?.deviceName?.trim() || `${hostname()}-agent`,
     platform: `mcp · ${platform()}`,
     createdAt: new Date().toISOString(),
   };
 
-  mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(identity, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  try {
-    chmodSync(filePath, 0o600);
-  } catch {
-    /* Windows ACLs do not require POSIX chmod */
-  }
-
+  writeIdentityFile(filePath, identity);
   return { identity, created: true, filePath };
 }
 
