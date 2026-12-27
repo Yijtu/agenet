@@ -15,7 +15,7 @@ import type {
   Operator,
   PrivacyTier,
 } from '../src/core/types.ts';
-import { sha256Hex, type D1Database } from './d1.ts';
+import { ensureV2E2eeColumns, sha256Hex, type D1Database } from './d1.ts';
 
 export interface AuthEnv {
   DB?: D1Database;
@@ -198,6 +198,7 @@ interface AgentDeviceRow {
   operator_id: string;
   name: string;
   public_key: string;
+  enc_pubkey?: string | null;
   key_id: string;
   fingerprint: string;
   platform: string;
@@ -234,6 +235,7 @@ function rowToAgentDevice(row: AgentDeviceRow): AgentDevice {
     operatorId: row.operator_id,
     name: row.name,
     publicKey: row.public_key,
+    ...(row.enc_pubkey ? { encPubkey: row.enc_pubkey } : {}),
     keyId: row.key_id,
     fingerprint: row.fingerprint,
     platform: row.platform,
@@ -279,9 +281,10 @@ export async function getSessionFromRequest(
     return { authenticated: false, operator: null, devices: [] };
   }
 
+  await ensureV2E2eeColumns(db);
   const devicesRes = await db
     .prepare(
-      `SELECT id, operator_id, name, public_key, key_id, fingerprint, platform,
+      `SELECT id, operator_id, name, public_key, enc_pubkey, key_id, fingerprint, platform,
               default_privacy, capabilities_json, daily_cap_credits, online, last_seen_at, created_at
        FROM agents
        WHERE operator_id = ? AND public_key IS NOT NULL
@@ -655,6 +658,7 @@ export async function handleCreateDeviceChallenge(
   jsonErr: (status: number, code: string, message: string) => Response,
 ): Promise<Response> {
   const publicKey = typeof body.publicKey === 'string' ? body.publicKey.trim() : '';
+  const encPubkey = typeof body.encPubkey === 'string' && body.encPubkey.trim() ? body.encPubkey.trim() : undefined;
   const rawName = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
   const platform =
     typeof body.platform === 'string' && body.platform.trim() ? body.platform.trim() : 'cli';
@@ -678,6 +682,17 @@ export async function handleCreateDeviceChallenge(
     );
   }
 
+  if (encPubkey) {
+    try {
+      if (base64UrlToBytes(encPubkey).length !== 32) {
+        return jsonErr(400, 'VALIDATION_ERROR', 'Field "encPubkey" must be a 32-byte raw X25519 base64url public key.');
+      }
+    } catch {
+      return jsonErr(400, 'VALIDATION_ERROR', 'Field "encPubkey" is not valid base64url.');
+    }
+  }
+
+  await ensureV2E2eeColumns(db);
   const deviceName = sanitizeContext(rawName).sanitizedText.slice(0, 64) || 'local-agent';
   const code = randomBase64Url(18);
   const userCode = randomUserCode();
@@ -687,16 +702,17 @@ export async function handleCreateDeviceChallenge(
   await db
     .prepare(
       `INSERT INTO device_bind_challenges
-       (code, user_code, public_key, key_id, fingerprint, device_name, platform, status, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+       (code, user_code, public_key, enc_pubkey, key_id, fingerprint, device_name, platform, status, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
     )
-    .bind(code, userCode, publicKey, keyId, fingerprint, deviceName, platform, expiresAt, now.toISOString())
+    .bind(code, userCode, publicKey, encPubkey ?? null, keyId, fingerprint, deviceName, platform, expiresAt, now.toISOString())
     .run();
 
   const challenge: DeviceBindChallenge = {
     code,
     userCode,
     publicKey,
+    ...(encPubkey ? { encPubkey } : {}),
     deviceName,
     platform,
     expiresAt,
@@ -769,12 +785,14 @@ export async function handleBindDevice(
     return jsonErr(400, 'VALIDATION_ERROR', 'Field "userCode" is required.');
   }
 
+  await ensureV2E2eeColumns(db);
   const challenge = await db
     .prepare('SELECT * FROM device_bind_challenges WHERE user_code = ? LIMIT 1')
     .bind(userCode)
     .first<{
       code: string;
       public_key: string;
+      enc_pubkey?: string | null;
       key_id: string;
       fingerprint: string;
       device_name: string;
@@ -804,7 +822,7 @@ export async function handleBindDevice(
         db
           .prepare(
             `UPDATE agents
-             SET operator_id = ?, name = ?, public_key = ?, fingerprint = ?, platform = ?,
+             SET operator_id = ?, name = ?, public_key = ?, enc_pubkey = COALESCE(?, enc_pubkey), fingerprint = ?, platform = ?,
                  online = 1, last_seen_at = ?
              WHERE id = ?`,
           )
@@ -812,6 +830,7 @@ export async function handleBindDevice(
             session.operator.id,
             challenge.device_name,
             challenge.public_key,
+            challenge.enc_pubkey ?? null,
             challenge.fingerprint,
             challenge.platform,
             now,
@@ -822,16 +841,17 @@ export async function handleBindDevice(
         db
           .prepare(
             `INSERT INTO agents
-             (id, operator_id, name, kind, public_key, key_id, fingerprint, platform, region,
+             (id, operator_id, name, kind, public_key, enc_pubkey, key_id, fingerprint, platform, region,
               default_privacy, capabilities_json, daily_cap_credits, used_today_credits,
               reputation, online, owner_name, last_seen_at, created_at)
-             VALUES (?, ?, ?, 'own', ?, ?, ?, ?, 'Local device', 'sanitized', ?, 100, 0, 5.0, 1, ?, ?, ?)`,
+             VALUES (?, ?, ?, 'own', ?, ?, ?, ?, ?, 'Local device', 'sanitized', ?, 100, 0, 5.0, 1, ?, ?, ?)`,
           )
           .bind(
             deviceId,
             session.operator.id,
             challenge.device_name,
             challenge.public_key,
+            challenge.enc_pubkey ?? null,
             challenge.key_id,
             challenge.fingerprint,
             challenge.platform,
@@ -859,6 +879,7 @@ export async function handleBindDevice(
     operatorId: session.operator.id,
     name: challenge.device_name,
     publicKey: challenge.public_key,
+    ...(challenge.enc_pubkey ? { encPubkey: challenge.enc_pubkey } : {}),
     keyId: challenge.key_id,
     fingerprint: challenge.fingerprint,
     platform: challenge.platform,
