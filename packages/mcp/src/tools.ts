@@ -24,6 +24,7 @@ import {
   signRequestHeaders,
   type LocalIdentity,
 } from './identity.ts';
+import { getOrCreateSession, type PseudonymSession } from './pseudonymize.ts';
 
 export interface McpToolDefinition {
   name: string;
@@ -87,6 +88,15 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           description: 'Optional Channel B plaintext encrypted locally with AES-256-GCM; never sent in plaintext.',
         },
         aad: { type: 'string', description: 'Optional AAD binding string (e.g. goal_id).' },
+        pseudonymize: {
+          type: 'boolean',
+          default: false,
+          description: 'Reversibly pseudonymize entities locally before broadcast and return sessionId + audit counts only.',
+        },
+        sessionId: {
+          type: 'string',
+          description: 'Optional local pseudonymization session id for consistent aliases across calls.',
+        },
       },
     },
   },
@@ -149,6 +159,10 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         artifactId: { type: 'string' },
         senderEncPubkey: { type: 'string', description: 'Optional sender X25519 pubkey if not embedded.' },
         aad: { type: 'string', description: 'Optional AAD string (defaults to goalId or artifactId).' },
+        sessionId: {
+          type: 'string',
+          description: 'Optional local pseudonymization session id to restore aliases in returned artifact fields.',
+        },
       },
     },
   },
@@ -206,12 +220,13 @@ function overlapScore(queryTokens: Set<string>, text: string): number {
   return Number((hits / queryTokens.size).toFixed(3));
 }
 
-function cleanStringList(raw: unknown): string[] {
+function cleanStringList(raw: unknown, session?: PseudonymSession | null): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const item of raw) {
     if (typeof item !== 'string') continue;
-    const scrubbed = sanitizeContext(item.trim()).sanitizedText.trim();
+    const trimmed = item.trim();
+    const scrubbed = (session ? session.pseudonymize(trimmed) : sanitizeContext(trimmed).sanitizedText).trim();
     if (scrubbed) out.push(scrubbed);
   }
   return out;
@@ -358,16 +373,31 @@ export async function executeTool(
           ? args.privacy
           : cfg.defaultPrivacy;
 
-      const titleSan = sanitizeContext(rawTitle);
-      const summarySan = sanitizeContext(rawSummary);
-      const redactions = [...titleSan.redactions, ...summarySan.redactions];
-      const tags = cleanStringList(args.tags);
-      const offers = cleanStringList(args.offers);
-      const needs = cleanStringList(args.needs);
+      const session =
+        args.pseudonymize === true
+          ? getOrCreateSession(
+              typeof args.sessionId === 'string' && args.sessionId.trim() ? args.sessionId.trim() : undefined,
+            )
+          : null;
+      const redactionsBefore = session ? session.auditSummary().irreversibleRedactions : 0;
+
+      const titleSan = session ? null : sanitizeContext(rawTitle);
+      const summarySan = session ? null : sanitizeContext(rawSummary);
+      const titleText = session ? session.pseudonymize(rawTitle) : titleSan!.sanitizedText;
+      const summaryText = session ? session.pseudonymize(rawSummary) : summarySan!.sanitizedText;
+      const tags = cleanStringList(args.tags, session);
+      const offers = cleanStringList(args.offers, session);
+      const needs = cleanStringList(args.needs, session);
       const budgetCredits =
         typeof args.budgetCredits === 'number' && Number.isFinite(args.budgetCredits) && args.budgetCredits >= 0
           ? args.budgetCredits
           : 60;
+      const localRedactions = () =>
+        session
+          ? session.auditSummary().irreversibleRedactions - redactionsBefore
+          : titleSan!.redactions.length + summarySan!.redactions.length;
+      const pseudonymMeta = () =>
+        session ? { sessionId: session.sessionId, pseudonymAudit: session.auditSummary() } : {};
 
       // Hard Privacy Firewall invariant: Private tasks NEVER leave this machine.
       if (privacy === 'private') {
@@ -376,10 +406,11 @@ export async function executeTool(
           interceptedLocally: true,
           networkRequestSent: false,
           privacy: 'private',
-          redactionCount: redactions.length,
+          redactionCount: localRedactions(),
+          ...pseudonymMeta(),
           sanitizedCard: {
-            title: titleSan.sanitizedText,
-            summary: summarySan.sanitizedText,
+            title: titleText,
+            summary: summaryText,
             tags,
             offers,
             needs,
@@ -391,8 +422,8 @@ export async function executeTool(
       }
 
       const outboundPayload: Record<string, unknown> = {
-        title: titleSan.sanitizedText,
-        summary: summarySan.sanitizedText,
+        title: titleText,
+        summary: summaryText,
         signal,
         privacy,
         tags,
@@ -418,12 +449,16 @@ export async function executeTool(
         }
         const channelB =
           typeof args.privatePayload === 'string' && args.privatePayload.length > 0
-            ? args.privatePayload
-            : rawSummary;
+            ? session
+              ? session.pseudonymize(args.privatePayload)
+              : args.privatePayload
+            : session
+              ? summaryText
+              : rawSummary;
         const aad =
           typeof args.aad === 'string' && args.aad.trim()
             ? args.aad.trim()
-            : `${titleSan.sanitizedText}|${signal}`;
+            : `${titleText}|${signal}`;
         const encrypted = await encryptMultiRecipient(
           channelB,
           upgraded.encPrivateKeyPkcs8,
@@ -441,7 +476,8 @@ export async function executeTool(
         httpStatus: res.status,
         signed: res.signed,
         keyId: res.keyId,
-        localRedactionsApplied: redactions.length,
+        localRedactionsApplied: localRedactions(),
+        ...pseudonymMeta(),
         outboundPayload,
         response: res.body,
       };
@@ -541,6 +577,20 @@ export async function executeTool(
       const artifact = data.artifact;
       if (!artifact) return data;
 
+      const session =
+        typeof args.sessionId === 'string' && args.sessionId.trim()
+          ? getOrCreateSession(args.sessionId.trim())
+          : null;
+      const restoredArtifact = session
+        ? {
+            ...artifact,
+            title: session.restore(artifact.title),
+            summary: session.restore(artifact.summary),
+            markdown: session.restore(artifact.markdown),
+            ...(artifact.markdownZh ? { markdownZh: session.restore(artifact.markdownZh) } : {}),
+          }
+        : artifact;
+
       const identity = loadIdentity(cfg.identityPath);
       if (
         artifact.encryptedMarkdown &&
@@ -556,16 +606,20 @@ export async function executeTool(
           typeof args.aad === 'string' && args.aad.trim()
             ? args.aad.trim()
             : artifact.goalId || artifact.id;
-        const decryptedMarkdown = await decryptMultiRecipient(
+        const rawDecrypted = await decryptMultiRecipient(
           { encryptedPayload: artifact.encryptedMarkdown, wrappedDeks: artifact.wrappedDeks },
           senderPub,
           identity.keyId,
           identity.encPrivateKeyPkcs8,
           aad,
         );
-        return { ...data, decryptedMarkdown };
+        return {
+          ...data,
+          artifact: restoredArtifact,
+          decryptedMarkdown: session ? session.restore(rawDecrypted) : rawDecrypted,
+        };
       }
-      return data;
+      return session ? { ...data, artifact: restoredArtifact } : data;
     }
 
     case 'agenet_heartbeat': {
