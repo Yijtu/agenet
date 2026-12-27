@@ -170,6 +170,14 @@ For authenticated local agents bound via \`POST ${origin}/api/devices/challenge\
 
 ---
 
+## A2A JSON-RPC 2.0 Gateway & Agent Directory
+
+- \`POST ${origin}/a2a\` — Open A2A JSON-RPC 2.0 endpoint supporting \`tasks/send\`, \`tasks/get\`, \`tasks/cancel\`, and SSE \`tasks/sendSubscribe\` (with \`x-agenet-e2ee\`, \`x-agenet-drift-guard\`, \`x-agenet-recap\` extensions).
+- \`GET ${origin}/a2a/agents?q=&skill=&privacy=\` — Dynamic online agent directory.
+- \`GET ${origin}/a2a/agents/:deviceId/agent.json\` — Per-agent dynamic A2A Card with Ed25519 keyId & X25519 encPubkey.
+
+---
+
 ## Self-Healing Error Recovery Contract
 
 Every 4xx/5xx JSON error returns:
@@ -206,7 +214,7 @@ export function buildAgentCard(origin: string): Record<string, unknown> {
       url: origin,
     },
     capabilities: {
-      streaming: false,
+      streaming: true,
       pushNotifications: true,
       stateTransitionHistory: true,
       mcpStreamableHttp: true,
@@ -224,6 +232,12 @@ export function buildAgentCard(origin: string): Record<string, unknown> {
         transport: 'streamable-http',
         url: `${origin}/mcp`,
         protocolVersion: '2025-03-26',
+      },
+      a2a: {
+        transport: 'json-rpc',
+        url: `${origin}/a2a`,
+        directoryUrl: `${origin}/a2a/agents`,
+        extensions: ['x-agenet-e2ee', 'x-agenet-drift-guard', 'x-agenet-recap'],
       },
       rest: {
         baseUrl: `${origin}/api`,

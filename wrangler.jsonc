@@ -9,6 +9,8 @@
     "run_worker_first": [
       "/api/*",
       "/mcp",
+      "/a2a",
+      "/a2a/*",
       "/llms.txt",
       "/llms-full.txt",
       "/.well-known/*",

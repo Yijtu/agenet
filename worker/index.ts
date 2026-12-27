@@ -83,6 +83,11 @@ import {
   type RoomTopology,
 } from './roomDo.ts';
 import {
+  handleA2aRpc,
+  handleGetA2aAgentCard,
+  handleListA2aAgents,
+} from './a2a.ts';
+import {
   dispatchGoalWebhooks,
   handleImActionCallback,
   handleListWebhooks,
@@ -2507,6 +2512,24 @@ export default {
           return jsonResponse(rpc.payload, rpc.status);
         }
         return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+      }
+
+      // 2b. Open A2A JSON-RPC 2.0 Gateway & Dynamic Agent Card Directory (/a2a)
+      if (url.pathname === '/a2a') {
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: API_HEADERS });
+        if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+        return handleA2aRpc(request, env);
+      }
+      if (url.pathname === '/a2a/agents') {
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: API_HEADERS });
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        return handleListA2aAgents(request, env);
+      }
+      const a2aCardMatch = /^\/a2a\/agents\/([^/]+)\/agent\.json$/.exec(url.pathname);
+      if (a2aCardMatch) {
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: API_HEADERS });
+        if (request.method !== 'GET') return methodNotAllowed(['GET', 'OPTIONS']);
+        return handleGetA2aAgentCard(decodeURIComponent(a2aCardMatch[1]), origin, env);
       }
 
       // 3. Content Negotiation: serve live Markdown briefings when an Agent requests text/markdown
