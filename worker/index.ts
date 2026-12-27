@@ -88,6 +88,10 @@ import {
   handleListA2aAgents,
 } from './a2a.ts';
 import {
+  evaluateAndRecordRoomDrift,
+  parseDriftTelemetryHeader,
+} from './driftGuard.ts';
+import {
   dispatchGoalWebhooks,
   handleImActionCallback,
   handleListWebhooks,
@@ -2346,7 +2350,59 @@ async function routeApi(
               /* D1 persistence remains authoritative if DO broadcast fails */
             }
           }
-          return jsonResponse({ ...res, authMode: actorCheck.actor.mode }, 201);
+          let drift: unknown;
+          try {
+            const room = await getRoomById(env.DB, roomId);
+            const recentRes = await env.DB
+              .prepare(
+                `SELECT id, room_id, seq, sender_device_id, msg_type, body_plaintext, body_ciphertext, signature, created_at
+                 FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 12`,
+              )
+              .bind(roomId)
+              .all<{
+                id: string;
+                room_id: string;
+                seq: number;
+                sender_device_id: string;
+                msg_type: string;
+                body_plaintext: string | null;
+                body_ciphertext: string | null;
+                signature: string | null;
+                created_at: string;
+              }>();
+            const recentMessages = recentRes.results.reverse().map((r) => ({
+              id: r.id,
+              roomId: r.room_id,
+              seq: r.seq,
+              senderDeviceId: r.sender_device_id,
+              msgType: r.msg_type as typeof res.message.msgType,
+              bodyPlaintext: r.body_plaintext ?? undefined,
+              bodyCiphertext: r.body_ciphertext ?? undefined,
+              signature: r.signature ?? undefined,
+              createdAt: r.created_at,
+            }));
+            let goalTitle = '';
+            if (room?.goalId) {
+              const g = await env.DB
+                .prepare('SELECT title FROM goals WHERE id = ? LIMIT 1')
+                .bind(room.goalId)
+                .first<{ title: string }>();
+              goalTitle = g?.title ?? '';
+            }
+            if (!goalTitle) {
+              goalTitle =
+                recentMessages.find((m) => m.msgType === 'PROPOSAL' && m.bodyPlaintext)?.bodyPlaintext ??
+                recentMessages.find((m) => m.bodyPlaintext)?.bodyPlaintext ??
+                'room goal';
+            }
+            const telemetry = parseDriftTelemetryHeader(b.telemetry, res.message.seq, res.message.msgType);
+            if (telemetry || recentMessages.some((m) => m.bodyPlaintext)) {
+              drift = await evaluateAndRecordRoomDrift(env.DB, roomId, goalTitle, recentMessages, telemetry);
+            }
+          } catch {
+            /* Never fail message persistence if drift guard evaluation errors */
+          }
+          return jsonResponse({ ...res, ...(drift ? { drift } : {}), authMode: actorCheck.actor.mode }, 201);
         }
         return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
       }
