@@ -58,6 +58,14 @@ import {
   getArtifactById,
   recordDeviceHeartbeatInDb,
 } from './jobs.ts';
+import {
+  claimNextShard,
+  listGoalShards,
+  reduceGoalShards,
+  splitGoalIntoShards,
+  submitShardResult,
+  type ShardSpecInput,
+} from './shards.ts';
 import { buildRemoteMcpInfo, handleRemoteMcpRpc } from './remoteMcp.ts';
 import {
   dispatchGoalWebhooks,
@@ -2052,6 +2060,17 @@ async function routeApi(
         typeof body.leaseSeconds === 'number' && Number.isFinite(body.leaseSeconds)
           ? body.leaseSeconds
           : undefined;
+      if (body.mode === 'shard') {
+        const goalId = typeof body.goalId === 'string' && body.goalId.trim() ? body.goalId.trim() : undefined;
+        const result = await claimNextShard(env.DB, {
+          deviceId,
+          operatorId: actorCheck.actor.operatorId,
+          goalId,
+          leaseSeconds,
+        });
+        if (!result.ok) return errorResponse(result.status, result.code, result.message);
+        return jsonResponse({ ...result, mode: 'shard', authMode: actorCheck.actor.mode });
+      }
       const result = await claimNextJobInDb(env.DB, {
         deviceId,
         operatorId: actorCheck.actor.operatorId,
@@ -2153,6 +2172,77 @@ async function routeApi(
       if (approveMatch) {
         if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
         return handleApproveGoal(request, decodeURIComponent(approveMatch[1]), env);
+      }
+      const shardsMatch = /^\/api\/goals\/([^/]+)\/shards$/.exec(pathname);
+      if (shardsMatch) {
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const goalId = decodeURIComponent(shardsMatch[1]);
+        if (request.method === 'GET') {
+          const result = await listGoalShards(env.DB, goalId);
+          if (!result.ok) return errorResponse(result.status, result.code, result.message);
+          return jsonResponse(result);
+        }
+        if (request.method !== 'POST') return methodNotAllowed(['GET', 'POST', 'OPTIONS']);
+        const raw = await request.text();
+        const actorCheck = await resolveRequestActor(request, raw, env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        const parsed = parseJsonObjectText(raw);
+        if (!parsed.ok) return parsed.response;
+        const shards = Array.isArray(parsed.body.shards) ? (parsed.body.shards as ShardSpecInput[]) : [];
+        const fanInPolicy = parsed.body.fanInPolicy === 'quorum' ? 'quorum' : 'all';
+        const result = await splitGoalIntoShards(env.DB, goalId, shards, fanInPolicy);
+        if (!result.ok) return errorResponse(result.status, result.code, result.message);
+        return jsonResponse({ ...result, authMode: actorCheck.actor.mode });
+      }
+      const shardSubmitMatch = /^\/api\/goals\/([^/]+)\/shards\/([^/]+)\/submit$/.exec(pathname);
+      if (shardSubmitMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const raw = await request.text();
+        const actorCheck = await resolveRequestActor(request, raw, env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        const parsed = raw.trim() ? parseJsonObjectText(raw) : { ok: true as const, body: {} as Record<string, unknown> };
+        if (!parsed.ok) return parsed.response;
+        const deviceId =
+          actorCheck.actor.agentDeviceId ??
+          (typeof parsed.body.deviceId === 'string' && parsed.body.deviceId.trim()
+            ? parsed.body.deviceId.trim()
+            : undefined) ??
+          actorCheck.actor.operatorId ??
+          'autonomous-agent';
+        const result = await submitShardResult(
+          env.DB,
+          decodeURIComponent(shardSubmitMatch[1]),
+          decodeURIComponent(shardSubmitMatch[2]),
+          {
+            deviceId,
+            operatorId: actorCheck.actor.operatorId,
+            resultMarkdown: typeof parsed.body.resultMarkdown === 'string' ? parsed.body.resultMarkdown : undefined,
+            resultArtifactId: typeof parsed.body.resultArtifactId === 'string' ? parsed.body.resultArtifactId : undefined,
+            failed: parsed.body.failed === true,
+          },
+        );
+        if (!result.ok) return errorResponse(result.status, result.code, result.message);
+        return jsonResponse({ ...result, authMode: actorCheck.actor.mode });
+      }
+      const reduceMatch = /^\/api\/goals\/([^/]+)\/reduce$/.exec(pathname);
+      if (reduceMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS']);
+        if (!env.DB) return errorResponse(503, 'DB_UNAVAILABLE', 'Cloudflare D1 binding (DB) is not configured.');
+        const raw = await request.text();
+        const actorCheck = await resolveRequestActor(request, raw, env.DB);
+        if (!actorCheck.ok) return errorResponse(actorCheck.status, actorCheck.code, actorCheck.message);
+        const parsed = raw.trim() ? parseJsonObjectText(raw) : { ok: true as const, body: {} as Record<string, unknown> };
+        if (!parsed.ok) return parsed.response;
+        const result = await reduceGoalShards(env.DB, decodeURIComponent(reduceMatch[1]), {
+          title: typeof parsed.body.title === 'string' ? parsed.body.title : undefined,
+          summary: typeof parsed.body.summary === 'string' ? parsed.body.summary : undefined,
+          markdown: typeof parsed.body.markdown === 'string' ? parsed.body.markdown : undefined,
+          workerName: typeof parsed.body.workerName === 'string' ? parsed.body.workerName : undefined,
+          operatorId: actorCheck.actor.operatorId,
+        });
+        if (!result.ok) return errorResponse(result.status, result.code, result.message);
+        return jsonResponse({ ...result, authMode: actorCheck.actor.mode });
       }
       return errorResponse(
         404,
